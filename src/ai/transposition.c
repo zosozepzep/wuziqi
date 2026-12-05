@@ -1,5 +1,6 @@
 #include "transposition.h"
 #include <stdlib.h>
+#include <string.h>
 
 void tt_init(TranspositionTable *table, int megabytes)
 {
@@ -15,6 +16,10 @@ void tt_destroy(TranspositionTable *table)
     free(table->entries);
     table->entries = NULL;
     table->count = 0;
+}
+void tt_clear(TranspositionTable *table)
+{
+    if (table->count) memset(table->entries, 0, table->count * sizeof(TTEntry));
 }
 const TTEntry *tt_lookup(const TranspositionTable *table, uint64_t key)
 {

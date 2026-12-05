@@ -14,6 +14,7 @@ typedef struct { TTEntry *entries; size_t count; } TranspositionTable;
 
 void tt_init(TranspositionTable *table, int megabytes);
 void tt_destroy(TranspositionTable *table);
+void tt_clear(TranspositionTable *table); /* Forget every entry, keep the allocation. */
 const TTEntry *tt_lookup(const TranspositionTable *table, uint64_t key);
 void tt_store(TranspositionTable *table, uint64_t key, int depth, int extensions,
               int ply, int score, TTBound bound, Move move);

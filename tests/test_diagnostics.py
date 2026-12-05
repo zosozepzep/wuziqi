@@ -42,5 +42,30 @@ class Diagnostics(unittest.TestCase):
         self.assertLess(probe(COURSE, 0, **only)["score"], MATE)
 
 
+    def test_verification_alone_rejects_the_bad_move(self):
+        # Verification only removes moves an opponent VCF refutes. The v0.5.2
+        # candidate cut can still claim a win for another move, so no score
+        # bound is asserted here; test_defaults_meet_the_spec covers that.
+        only = dict(window_ordering=0, keep_fours=0, verify_wins=1)
+        result = probe(FREESTYLE, 8, **only)
+        self.assertNotEqual([result["row"], result["col"]], FREESTYLE["bad_move"])
+        self.assertGreaterEqual(result["verify_rejections"], 1)
+        course = probe(COURSE, 0, **only)
+        self.assertLess(course["score"], MATE)          # every reply loses; no positive mate may be reported
+        self.assertGreaterEqual(course["verify_rejections"], 1)
+
+    def test_defaults_meet_the_spec(self):
+        result = probe(FREESTYLE, 8)
+        self.assertNotEqual([result["row"], result["col"]], FREESTYLE["bad_move"])
+        self.assertLess(result["score"], MATE)
+        self.assertLess(probe(COURSE, 0)["score"], MATE)
+
+    def test_budget_is_respected(self):
+        for case, vcf in ((FREESTYLE, 8), (COURSE, 0)):
+            for switches in ({}, dict(window_ordering=0, keep_fours=0, verify_wins=1)):
+                result = probe_position(PROBE, {**case, **switches}, [12, 4, 1, 1, vcf, 1000, 0, 300])
+                self.assertLessEqual(result["elapsed_ms"], 400)
+
+
 if __name__ == "__main__":
     unittest.main()

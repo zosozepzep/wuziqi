@@ -67,11 +67,13 @@ void print_stats_line(const SearchResult *result, FILE *output, const char *pref
                     " eval_calls=%" PRIu64 " line_updates=%" PRIu64 " generated=%" PRIu64
                     " vcf_nodes=%" PRIu64 " vcf=%s tt_bytes=%zu"
                     " fast_win_checks=%" PRIu64 " vcf_candidates=%" PRIu64
-                    " vcf_filtered=%" PRIu64 " vcf_attack_checks=%" PRIu64 "\n", prefix,
+                    " vcf_filtered=%" PRIu64 " vcf_attack_checks=%" PRIu64
+                    " kept_fours=%" PRIu64 " verify_rejections=%d\n", prefix,
             result->completed_depth, result->nodes, result->elapsed_ms, result->score,
             search_stop_name(result->stop), result->tt_probes, result->tt_hits, result->tt_cutoffs,
             result->beta_cutoffs, result->threat_checks, result->eval_calls, result->line_updates,
             result->generated_moves, result->vcf_nodes, vcf_status_name(result->vcf_status), result->tt_bytes,
-            result->fast_win_checks, result->vcf_candidates, result->vcf_filtered, result->vcf_attack_checks);
+            result->fast_win_checks, result->vcf_candidates, result->vcf_filtered, result->vcf_attack_checks,
+            result->kept_fours, result->verify_rejections);
     fflush(output);
 }

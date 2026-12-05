@@ -24,7 +24,7 @@ def probe_position(probe, case, options):
     defaults = [6, 4, 1, 1, 8, 1000, 0, 0]
     options += defaults[len(options):]
     options += [int(config.get("center_first", True)), ("any", "upper", "lower").index(config.get("white_opening", "any")), case.get("fast_threats", 1)]
-    options += [case.get("window_ordering", 1), case.get("keep_fours", 1)]
+    options += [case.get("window_ordering", 1), case.get("keep_fours", 1), case.get("verify_wins", 1)]
     if case.get("vcf_only"):
         options += ["--vcf-only"]
     with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", suffix=".pos", delete=False) as stream:

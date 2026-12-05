@@ -188,7 +188,7 @@ static void test_fours_survive_truncation(void)
      * four candidates that move is only searched when fours are exempt. */
     Board b; SearchLimits limits = ai_default_limits(); SearchResult on, off;
     load_diagnostic_after_bad_move(&b);
-    limits.max_depth = 2; limits.max_candidates = 4; limits.vcf_depth = 0;
+    limits.max_depth = 2; limits.max_candidates = 4; limits.vcf_depth = 0; limits.verify_wins = 0;
     limits.use_window_ordering = 0;
     limits.keep_fours = 1;
     CHECK(ai_choose_move(&b, STONE_WHITE, rules_freestyle(), &limits, NULL, &on) == AI_OK);
@@ -198,6 +198,47 @@ static void test_fours_survive_truncation(void)
     CHECK(off.kept_fours == 0);
     limits.keep_fours = 2;
     CHECK(ai_choose_move(&b, STONE_WHITE, rules_freestyle(), &limits, NULL, &on) == AI_INVALID_ARGUMENT);
+}
+
+static void test_verification_edge_cases(void)
+{
+    Board b; SearchLimits limits = ai_default_limits(); SearchResult r; Move only = at(7,4);
+    TranspositionTable table;
+    /* Black has a four with one completion point: the search must return that block. */
+    board_init(&b, 15);
+    board_place(&b, at(7,0), STONE_BLACK); board_place(&b, at(7,1), STONE_BLACK);
+    board_place(&b, at(7,2), STONE_BLACK); board_place(&b, at(7,3), STONE_BLACK);
+    board_place(&b, at(9,0), STONE_WHITE); board_place(&b, at(9,2), STONE_WHITE);
+    board_place(&b, at(11,4), STONE_WHITE); board_place(&b, at(11,6), STONE_WHITE);
+    limits.max_depth = 4;
+    CHECK(ai_choose_move(&b, STONE_WHITE, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(move_equal(r.move, only));
+    CHECK(rules_is_legal(rules_freestyle(), &b, r.move, STONE_WHITE));
+    CHECK(r.score < AI_MATE_SCORE / 2);
+    CHECK(r.verify_rejections == 0);
+    /* A one-candidate search claims wins it cannot justify; whatever is
+     * rejected, a legal move comes back and the rejection count is bounded. */
+    load_diagnostic(&b);
+    limits = ai_default_limits();
+    limits.max_depth = 8; limits.max_candidates = 1; limits.use_window_ordering = 0; limits.keep_fours = 0;
+    CHECK(ai_choose_move(&b, STONE_BLACK, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(rules_is_legal(rules_freestyle(), &b, r.move, STONE_BLACK));
+    CHECK(r.verify_rejections <= 4);
+    limits.verify_wins = 2;
+    CHECK(ai_choose_move(&b, STONE_BLACK, rules_freestyle(), &limits, NULL, &r) == AI_INVALID_ARGUMENT);
+    /* An immediate win needs no verification. */
+    board_init(&b, 15);
+    board_place(&b, at(7,0), STONE_BLACK); board_place(&b, at(7,1), STONE_BLACK);
+    board_place(&b, at(7,2), STONE_BLACK); board_place(&b, at(7,3), STONE_BLACK);
+    limits = ai_default_limits();
+    CHECK(ai_choose_move(&b, STONE_BLACK, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(move_equal(r.move, only) && r.score > AI_MATE_SCORE / 2 && r.verify_rejections == 0);
+    tt_init(&table, 1);
+    tt_store(&table, 77, 3, 0, 0, 5, TT_EXACT, at(1,1));
+    CHECK(tt_lookup(&table, 77));
+    tt_clear(&table);
+    CHECK(!tt_lookup(&table, 77) && table.count > 0);
+    tt_destroy(&table);
 }
 
 static void test_vcf(void)
@@ -248,6 +289,7 @@ int main(void)
     test_transposition();
     test_equivalence();
     test_fours_survive_truncation();
+    test_verification_edge_cases();
     test_vcf();
     puts("PASS: incremental state/hash, TT bounds/collisions, search equivalence, VCF proofs/counterplay/budgets");
     return 0;

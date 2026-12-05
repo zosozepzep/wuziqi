@@ -3,6 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define AI_MAX_REJECTIONS 4
+#define AI_VERIFY_VCF_DEPTH 8
+#define AI_VERIFY_VCF_NODES 20000
+
 typedef struct { Move move; int priority; } Candidate;
 typedef struct { Candidate candidates[GOMOKU_MAX_CELLS]; int count, own_wins, enemy_wins; } MoveList;
 typedef struct {
@@ -12,6 +16,9 @@ typedef struct {
     Move principal_move;
     int history[2][GOMOKU_MAX_SIZE][GOMOKU_MAX_SIZE];
     Move killers[AI_MAX_DEPTH + 4][2];
+    /* Root moves whose claimed win was refuted by an opponent VCF. */
+    Move excluded[AI_MAX_REJECTIONS];
+    int refutation_length[AI_MAX_REJECTIONS], excluded_count, root_exhausted;
 } Search;
 
 SearchLimits ai_default_limits(void)
@@ -28,6 +35,7 @@ SearchLimits ai_default_limits(void)
     limits.use_fast_threats = 1;
     limits.use_window_ordering = 1;
     limits.keep_fours = 1;
+    limits.verify_wins = 1;
     return limits;
 }
 
@@ -93,6 +101,14 @@ static void generate_moves(Search *search, Stone side, MoveList *list)
     }
     if (!list->count && fallback.row >= 0) list->candidates[list->count++].move = fallback;
     search->budget.stats->generated_moves += (uint64_t)list->count;
+}
+
+static int root_excluded(const Search *search, Move move)
+{
+    int i;
+    for (i = 0; i < search->excluded_count; ++i)
+        if (move_equal(search->excluded[i], move)) return 1;
+    return 0;
 }
 
 static int compare_candidates(const void *left, const void *right)
@@ -172,6 +188,16 @@ static int negamax(Search *search, Stone side, int depth, int alpha, int beta,
     }
     generate_moves(search, side, &list);
     if (search->budget.aborted) return 0;
+    if (!ply && search->excluded_count && !list.own_wins) {
+        int kept = 0;
+        for (i = 0; i < list.count; ++i)
+            if (!root_excluded(search, list.candidates[i].move)) list.candidates[kept++] = list.candidates[i];
+        if (!kept && list.count) {
+            search->root_exhausted = 1;
+            return -AI_MATE_SCORE;
+        }
+        list.count = kept;
+    }
     if (list.own_wins) {
         *best_move = list.candidates[0].move;
         best = AI_MATE_SCORE - ply - 1;
@@ -235,7 +261,71 @@ static int valid_limits(const SearchLimits *limits)
         limits->vcf_depth >= 0 && limits->vcf_depth <= AI_MAX_VCF_DEPTH &&
         (limits->use_fast_threats == 0 || limits->use_fast_threats == 1) &&
         (limits->use_window_ordering == 0 || limits->use_window_ordering == 1) &&
-        (limits->keep_fours == 0 || limits->keep_fours == 1);
+        (limits->keep_fours == 0 || limits->keep_fours == 1) &&
+        (limits->verify_wins == 0 || limits->verify_wins == 1);
+}
+
+/* Does the opponent have a proven VCF after side plays move? Leaves the
+ * position unchanged. Anything short of a proof (not found, budget, rules
+ * without VCF support) accepts the move. */
+static int refuted_by_vcf(Search *search, Stone side, Move move, int *length)
+{
+    const SearchLimits *limits = search->budget.limits;
+    SearchPosition *position = &search->position;
+    PositionUndo undo;
+    VcfResult proof;
+    uint64_t time_cap = 0;
+    int refuted = 0;
+    if (limits->time_limit_ms) {
+        uint64_t elapsed = limits->now_ms(limits->clock_context) - search->budget.started;
+        if (elapsed >= limits->time_limit_ms) return 0;
+        time_cap = (limits->time_limit_ms - elapsed) / 4;
+        if (!time_cap) return 0;
+    }
+    position_make(position, move, side, &undo);
+    if (rules_after_move(position->rules, &position->board, move) == GAME_ONGOING) {
+        vcf_search(position, stone_other(side), &search->budget, AI_VERIFY_VCF_DEPTH,
+                   AI_VERIFY_VCF_NODES, time_cap, &proof);
+        search->budget.stats->vcf_nodes += proof.nodes;
+        if (proof.status == VCF_WIN) {
+            refuted = 1;
+            *length = proof.length;
+        }
+    }
+    position_unmake(position, &undo);
+    return refuted;
+}
+
+/* Best statically ordered legal move that has not been refuted. */
+static Move unrefuted_fallback(Search *search, Stone side)
+{
+    SearchPosition *position = &search->position;
+    Move best = move_none();
+    int row, col, best_priority = 0;
+    for (row = 0; row < position->board.size; ++row)
+        for (col = 0; col < position->board.size; ++col) {
+            Move move = {row, col};
+            int priority;
+            if (root_excluded(search, move) || !rules_is_legal(position->rules, &position->board, move, side)) continue;
+            priority = position_move_order(position, move, side);
+            if (best.row < 0 || priority > best_priority) {
+                best = move;
+                best_priority = priority;
+            }
+        }
+    return best;
+}
+
+/* Every acceptable root move is refuted (or the cap is reached): play the
+ * refuted move that holds out longest and report it as the loss it is. */
+static void resign_to_longest(const Search *search, SearchResult *result)
+{
+    int i, longest = 0;
+    for (i = 1; i < search->excluded_count; ++i)
+        if (search->refutation_length[i] > search->refutation_length[longest]) longest = i;
+    result->move = search->excluded[longest];
+    result->score = -(AI_MATE_SCORE - search->refutation_length[longest] - 1);
+    result->pv_length = 0;
 }
 
 AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
@@ -307,12 +397,45 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     for (depth = 1; depth <= limits->max_depth; ++depth) {
         Move best = result->move;
         int score = negamax(&search, side, depth, -AI_MATE_SCORE, AI_MATE_SCORE, 0, 2, &best);
+        int length = 0;
         if (search.budget.aborted) break;
+        if (search.root_exhausted) {
+            resign_to_longest(&search, result);
+            search.budget.stop = AI_STOP_TACTIC;
+            break;
+        }
         result->move = best;
         result->score = score;
         result->completed_depth = depth;
         search.principal_move = best;
-        if (score > AI_MATE_SCORE / 2 || score < -AI_MATE_SCORE / 2) {
+        if (score > AI_MATE_SCORE / 2) {
+            /* A selective search is not a proof: before trusting the win,
+             * make sure the opponent has no forced four sequence in reply. */
+            if (limits->verify_wins && refuted_by_vcf(&search, side, best, &length)) {
+                Move fallback;
+                search.excluded[search.excluded_count] = best;
+                search.refutation_length[search.excluded_count++] = length;
+                ++result->verify_rejections;
+                fallback = unrefuted_fallback(&search, side);
+                if (search.excluded_count == AI_MAX_REJECTIONS || fallback.row < 0) {
+                    resign_to_longest(&search, result);
+                    search.budget.stop = AI_STOP_TACTIC;
+                    break;
+                }
+                tt_clear(&search.table);
+                search.principal_move = move_none();
+                result->move = fallback;
+                result->score = position_evaluate(&search.position, side);
+                result->completed_depth = 0;
+                depth = 0;
+                continue;
+            }
+            search.budget.stop = AI_STOP_TACTIC;
+            break;
+        }
+        /* A losing score is no reason to stop: deeper iterations look for
+         * the longest resistance. Without verification keep v0.5.2 behavior. */
+        if (score < -AI_MATE_SCORE / 2 && !limits->verify_wins) {
             search.budget.stop = AI_STOP_TACTIC;
             break;
         }
