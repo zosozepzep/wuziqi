@@ -26,6 +26,7 @@ typedef struct {
     int vcf_depth; /* Maximum attacker moves; 0 disables. */
     uint64_t vcf_nodes; /* Local cap, also charged to node_limit. 0 disables. */
     int use_fast_threats; /* Exact fast win queries/cache and necessary VCF filter. */
+    int use_window_ordering; /* Order moves by five-point windows (sees broken fours); 0 = v0.5.2 runs. */
 } SearchLimits;
 
 typedef enum { AI_OK = 0, AI_NO_MOVE, AI_INVALID_ARGUMENT } AIStatus;

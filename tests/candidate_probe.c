@@ -28,9 +28,11 @@ int main(int argc, char **argv)
     Candidate candidates[GOMOKU_MAX_CELLS];
     Move own[GOMOKU_MAX_CELLS], enemy[GOMOKU_MAX_CELLS];
     char color[16], rule[32], cells[32];
-    int size, row, col, count = 0, own_count, enemy_count, i;
+    int size, row, col, count = 0, own_count, enemy_count, i, windows = 1;
     FILE *file;
-    if (argc != 2 || !(file = fopen(argv[1], "r"))) return 2;
+    if (argc == 3 && (!strcmp(argv[2], "0") || !strcmp(argv[2], "1"))) windows = argv[2][0] == '1';
+    else if (argc != 2) return 2;
+    if (!(file = fopen(argv[1], "r"))) return 2;
     if (fscanf(file,"%d %15s %31s",&size,color,rule) != 3 || !board_init(&board,size)) { fclose(file); return 2; }
     if (!strcmp(color,"black")) side = STONE_BLACK;
     else if (!strcmp(color,"white")) side = STONE_WHITE;
@@ -50,6 +52,7 @@ int main(int argc, char **argv)
     if (fscanf(file,"%31s",cells) == 1) { fclose(file); return 2; }
     fclose(file);
     position_init(&position,&board,rules,&weights,1,1,&stats);
+    position.window_ordering = windows;
     own_count = position_wins(&position,side,own);
     enemy_count = position_wins(&position,stone_other(side),enemy);
     if (own_count || enemy_count) {
@@ -67,7 +70,7 @@ int main(int argc, char **argv)
         }
         if (!count && fallback.row >= 0) candidates[count++].move = fallback;
     }
-    for (i = 0; i < count; ++i) candidates[i].score = evaluate_move_order(&board,candidates[i].move,side,&weights);
+    for (i = 0; i < count; ++i) candidates[i].score = position_move_order(&position,candidates[i].move,side);
     qsort(candidates,(size_t)count,sizeof(Candidate),compare);
     printf("{\"own_wins\":%d,\"enemy_wins\":%d,\"candidates\":[",own_count,enemy_count);
     for (i = 0; i < count; ++i)

@@ -16,6 +16,14 @@ EvaluationWeights evaluation_default_weights(void);
 int evaluate_position(const Board *board, Stone side, const EvaluationWeights *weights);
 int evaluate_move_order(const Board *board, Move move, Stone side,
                         const EvaluationWeights *weights);
+/* Same role as evaluate_move_order, but shapes are counted over every
+ * five-point window through the move, so broken fours/threes are seen. */
+int evaluate_move_order_windows(const Board *board, Move move, Stone side,
+                                const EvaluationWeights *weights);
+/* Would placing side on the empty point leave a five-point window through it
+ * holding four of side's stones and one empty point (no opposing stone)?
+ * A shape test only: legality and overlines are the caller's concern. */
+int evaluate_creates_four(const Board *board, Move move, Stone side);
 /* Black-minus-white contribution of one complete board line. */
 int evaluate_line(const Board *board, int direction, int index,
                   const EvaluationWeights *weights);

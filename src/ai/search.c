@@ -26,6 +26,7 @@ SearchLimits ai_default_limits(void)
     limits.vcf_depth = 8;
     limits.vcf_nodes = 1000;
     limits.use_fast_threats = 1;
+    limits.use_window_ordering = 1;
     return limits;
 }
 
@@ -106,8 +107,7 @@ static void order_moves(Search *search, Stone side, MoveList *list, int ply, Mov
     const SearchLimits *limits = search->budget.limits;
     int i;
     for (i = 0; i < list->count; ++i)
-        list->candidates[i].priority = evaluate_move_order(&search->position.board,
-            list->candidates[i].move, side, &search->position.weights);
+        list->candidates[i].priority = position_move_order(&search->position, list->candidates[i].move, side);
     qsort(list->candidates, (size_t)list->count, sizeof(Candidate), compare_candidates);
     /* Freeze membership before any history-dependent ordering. */
     if (!list->own_wins && !list->enemy_wins && limits->max_candidates && list->count > limits->max_candidates)
@@ -222,7 +222,8 @@ static int valid_limits(const SearchLimits *limits)
         (limits->use_ordering == 0 || limits->use_ordering == 1) &&
         (limits->use_incremental == 0 || limits->use_incremental == 1) &&
         limits->vcf_depth >= 0 && limits->vcf_depth <= AI_MAX_VCF_DEPTH &&
-        (limits->use_fast_threats == 0 || limits->use_fast_threats == 1);
+        (limits->use_fast_threats == 0 || limits->use_fast_threats == 1) &&
+        (limits->use_window_ordering == 0 || limits->use_window_ordering == 1);
 }
 
 AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
@@ -253,7 +254,9 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
             int priority;
             own_stones += board_at(board, move) == side;
             if (!rules_is_legal(rules, board, move, side)) continue;
-            priority = evaluate_move_order(board, move, side, weights ? weights : &defaults);
+            priority = limits->use_window_ordering ?
+                evaluate_move_order_windows(board, move, side, weights ? weights : &defaults) :
+                evaluate_move_order(board, move, side, weights ? weights : &defaults);
             if (result->move.row < 0 || priority > fallback_priority) {
                 result->move = move;
                 fallback_priority = priority;
@@ -262,6 +265,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     if (result->move.row < 0) return AI_NO_MOVE;
     position_init(&search.position, board, rules, weights ? weights : &defaults,
                   limits->use_incremental, limits->use_fast_threats, result);
+    search.position.window_ordering = limits->use_window_ordering;
     result->score = position_evaluate(&search.position, side);
     tt_init(&search.table, limits->tt_mb);
     result->tt_bytes = search.table.count * sizeof(TTEntry);
@@ -326,6 +330,7 @@ AIStatus ai_find_vcf(const Board *board, Stone side, const RuleSet *rules,
     budget.stats = &stats;
     if (limits->now_ms) budget.started = limits->now_ms(limits->clock_context);
     position_init(&position, board, rules, &weights, limits->use_incremental, limits->use_fast_threats, &stats);
+    position.window_ordering = limits->use_window_ordering;
     vcf_search(&position, side, &budget, limits->vcf_depth, limits->vcf_nodes, 0, result);
     return AI_OK;
 }

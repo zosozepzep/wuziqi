@@ -13,6 +13,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--depth", type=int, default=5)
+    parser.add_argument("--window-ordering", type=int, choices=(0, 1), default=1)
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("repeat must be positive")
@@ -24,7 +25,8 @@ def main():
         item = {"id": case["id"], "modes": {}}
         expected_score = None
         for name, mode in modes.items():
-            samples = [probe_position(args.probe.resolve(), case, [args.depth, *mode, 0, 0, 0, 0]) for _ in range(args.repeat)]
+            samples = [probe_position(args.probe.resolve(), {**case, "window_ordering": args.window_ordering},
+                                      [args.depth, *mode, 0, 0, 0, 0]) for _ in range(args.repeat)]
             scores = {sample["score"] for sample in samples}
             if len(scores) != 1:
                 raise ValueError("non-deterministic fixed-depth score")

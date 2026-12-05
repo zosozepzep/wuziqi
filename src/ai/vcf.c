@@ -81,7 +81,7 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
             }
             if (!rules_is_legal(position->rules, &position->board, move, side)) continue;
             attacks[count].move = move;
-            attacks[count++].score = evaluate_move_order(&position->board, move, side, &position->weights);
+            attacks[count++].score = position_move_order(position, move, side);
         }
     qsort(attacks, (size_t)count, sizeof(Attack), attack_order);
     for (i = 0; i < count; ++i) {

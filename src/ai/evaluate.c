@@ -144,3 +144,78 @@ int evaluate_move_order(const Board *board, Move move, Stone side,
     return local_potential(board, move, side, weights) +
            local_potential(board, move, stone_other(side), weights) + center * weights->center;
 }
+
+#define LINE_OUTSIDE 3
+
+/* Nine points centred on the move along one direction; index 4 is the move. */
+static void read_span(const Board *board, Move move, int direction, unsigned char *cells)
+{
+    int i;
+    for (i = 0; i < 9; ++i) {
+        Move point = {move.row + (i - 4) * directions[direction][0],
+                      move.col + (i - 4) * directions[direction][1]};
+        cells[i] = board_contains(board, point) ? (unsigned char)board_at(board, point) : LINE_OUTSIDE;
+    }
+}
+
+typedef struct { int five, four_points, threes, twos; } SpanShape;
+
+static SpanShape span_shape(const unsigned char *cells, Stone side)
+{
+    SpanShape shape = {0, 0, 0, 0};
+    int start, first_completion = -1;
+    for (start = 0; start <= 4; ++start) {
+        int i, stones = 1, empty = -1, usable = 1;
+        for (i = start; i < start + 5 && usable; ++i) {
+            if (i == 4) continue;
+            if (cells[i] == side) ++stones;
+            else if (cells[i] == STONE_EMPTY) empty = i;
+            else usable = 0;
+        }
+        if (!usable) continue;
+        if (stones == 5) shape.five = 1;
+        else if (stones == 4) {
+            if (first_completion < 0) { first_completion = empty; shape.four_points = 1; }
+            else if (empty != first_completion) shape.four_points = 2;
+        } else if (stones == 3) ++shape.threes;
+        else if (stones == 2) ++shape.twos;
+    }
+    return shape;
+}
+
+static int span_score(const SpanShape *shape, const EvaluationWeights *weights)
+{
+    if (shape->five) return 100000;
+    if (shape->four_points) return shape->four_points > 1 ? weights->open_four : weights->closed_four;
+    if (shape->threes) return shape->threes > 1 ? weights->open_three : weights->closed_three;
+    if (shape->twos) return shape->twos > 1 ? weights->open_two : weights->closed_two;
+    return 0;
+}
+
+int evaluate_move_order_windows(const Board *board, Move move, Stone side,
+                                const EvaluationWeights *weights)
+{
+    int direction, score = evaluate_center(board, move, weights);
+    Stone other = stone_other(side);
+    for (direction = 0; direction < 4; ++direction) {
+        unsigned char cells[9];
+        SpanShape own, enemy;
+        read_span(board, move, direction, cells);
+        own = span_shape(cells, side);
+        enemy = span_shape(cells, other);
+        score += span_score(&own, weights) + span_score(&enemy, weights);
+    }
+    return score;
+}
+
+int evaluate_creates_four(const Board *board, Move move, Stone side)
+{
+    int direction;
+    if (!board_contains(board, move) || board_at(board, move) != STONE_EMPTY) return 0;
+    for (direction = 0; direction < 4; ++direction) {
+        unsigned char cells[9];
+        read_span(board, move, direction, cells);
+        if (span_shape(cells, side).four_points) return 1;
+    }
+    return 0;
+}

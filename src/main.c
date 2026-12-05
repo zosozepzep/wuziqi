@@ -26,6 +26,7 @@ static void usage(FILE *output)
         "  --ordering 0|1                 (default: 1)\n"
         "  --incremental 0|1              (default: 1)\n"
         "  --fast-threats 0|1             (default: 1; exact queries and VCF filter)\n"
+        "  --window-ordering 0|1          (default: 1; 0 = v0.5.2 contiguous-run move ordering)\n"
         "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
         "  --version\n"
@@ -109,9 +110,11 @@ int main(int argc, char **argv)
         } else if (strcmp(option, "--tt-mb") == 0) {
             if (!number(value, 256, &parsed)) goto bad;
             limits.tt_mb = (int)parsed;
-        } else if (strcmp(option, "--ordering") == 0 || strcmp(option, "--incremental") == 0 || strcmp(option, "--fast-threats") == 0) {
+        } else if (strcmp(option, "--ordering") == 0 || strcmp(option, "--incremental") == 0 || strcmp(option, "--fast-threats") == 0 ||
+                   strcmp(option, "--window-ordering") == 0) {
             if (!number(value, 1, &parsed)) goto bad;
             if (strcmp(option, "--ordering") == 0) limits.use_ordering = (int)parsed;
+            else if (strcmp(option, "--window-ordering") == 0) limits.use_window_ordering = (int)parsed;
             else if (strcmp(option, "--incremental") == 0) limits.use_incremental = (int)parsed;
             else limits.use_fast_threats = (int)parsed;
         } else if (strcmp(option, "--vcf-depth") == 0) {

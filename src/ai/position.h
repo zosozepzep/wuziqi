@@ -8,6 +8,7 @@ typedef struct {
     EvaluationWeights weights;
     int incremental;
     int fast_threats, cache_wins;
+    int window_ordering; /* Set by the caller after position_init; 0 = contiguous-run ordering. */
     uint64_t hash;
     unsigned short neighbors[GOMOKU_MAX_CELLS];
     unsigned char wins[2][GOMOKU_MAX_CELLS];
@@ -33,5 +34,7 @@ void position_unmake(SearchPosition *position, const PositionUndo *undo);
 int position_wins(SearchPosition *position, Stone side, Move *moves);
 int position_nearby(const SearchPosition *position, Move move);
 int position_evaluate(SearchPosition *position, Stone side);
+/* Static ordering score of an empty point for side, per window_ordering. */
+int position_move_order(const SearchPosition *position, Move move, Stone side);
 int position_line_index(const Board *board, Move move, int direction);
 #endif

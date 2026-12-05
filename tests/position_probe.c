@@ -23,8 +23,8 @@ int main(int argc, char **argv)
     char color[16], rule[32], cells[32];
     int size, row, col, i, vcf_only = 0;
     if (argc > 1 && !strcmp(argv[argc - 1], "--vcf-only")) { vcf_only = 1; --argc; }
-    if (argc < 2 || argc > 13) {
-        fprintf(stderr, "Usage: gomoku_probe FILE [depth tt_mb ordering incremental vcf_depth vcf_nodes nodes time_ms center_first white_opening fast_threats] [--vcf-only]\n");
+    if (argc < 2 || argc > 14) {
+        fprintf(stderr, "Usage: gomoku_probe FILE [depth tt_mb ordering incremental vcf_depth vcf_nodes nodes time_ms center_first white_opening fast_threats window_ordering] [--vcf-only]\n");
         return 2;
     }
     for (i = 2; i < argc; ++i) {
@@ -44,6 +44,7 @@ int main(int argc, char **argv)
         if (i == 10) { if (value > 1) return 2; course_config.center_first = (int)value; }
         if (i == 11) { if (value > 2) return 2; course_config.white_opening = (WhiteOpening)value; }
         if (i == 12) { if (value > 1) return 2; limits.use_fast_threats = (int)value; }
+        if (i == 13) { if (value > 1) return 2; limits.use_window_ordering = (int)value; }
     }
     file = fopen(argv[1], "r");
     if (!file) return 2;
@@ -80,6 +81,7 @@ int main(int argc, char **argv)
         budget.stats = &result;
         budget.started = platform_now_ms(NULL);
         position_init(&position, &board, rules, &weights, limits.use_incremental, limits.use_fast_threats, &result);
+        position.window_ordering = limits.use_window_ordering;
         vcf_search(&position, side, &budget, limits.vcf_depth, limits.vcf_nodes, 0, &proof);
         result.vcf_status = proof.status;
         result.vcf_nodes = proof.nodes;

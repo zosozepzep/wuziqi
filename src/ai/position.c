@@ -194,3 +194,10 @@ int position_evaluate(SearchPosition *position, Stone side)
     score = side == STONE_BLACK ? position->evaluation : -position->evaluation;
     return score > 1000000 ? 1000000 : score < -1000000 ? -1000000 : score;
 }
+
+int position_move_order(const SearchPosition *position, Move move, Stone side)
+{
+    return position->window_ordering ?
+        evaluate_move_order_windows(&position->board, move, side, &position->weights) :
+        evaluate_move_order(&position->board, move, side, &position->weights);
+}
