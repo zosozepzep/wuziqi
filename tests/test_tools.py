@@ -108,6 +108,40 @@ class ToolTests(unittest.TestCase):
             validate_record(dict(record, draw_white_wins=True))
         self.assertEqual(summarize([scored])["b_win"], 1)
 
+    def match(self, jobs):
+        from arena import run_match
+        with tempfile.TemporaryDirectory(prefix="gomoku-test-") as directory:
+            folder = Path(directory)
+            openings = [{"id": f"o{index}", "family": f"f{index}", "moves": [[index, 0]]} for index in range(4)]
+            (folder / "openings.json").write_text(json.dumps({"schema_version": 1, "size": 5, "rules": "freestyle",
+                                                               "openings": openings}), encoding="utf-8")
+            config = self.config(folder)
+            config["openings"] = str(folder / "openings.json")
+            summary = run_match(config, folder / "out", jobs=jobs)
+            records = [json.loads(line) for line in (folder / "out/games.jsonl").read_text(encoding="utf-8").splitlines()]
+            rows = (folder / "out/moves.csv").read_text(encoding="utf-8").splitlines()
+            logs = sorted(path.name for path in (folder / "out/logs").iterdir())
+            return summary, records, rows, logs
+
+    def test_parallel_jobs_keep_order_and_counts(self):
+        serial, parallel = self.match(1), self.match(3)
+        self.assertEqual(len(serial[1]), 8)
+        self.assertEqual([r["game_id"] for r in parallel[1]], [r["game_id"] for r in serial[1]])
+        self.assertEqual([[(m["row"], m["col"]) for m in r["moves"]] for r in parallel[1]],
+                         [[(m["row"], m["col"]) for m in r["moves"]] for r in serial[1]])
+        self.assertEqual([row.split(",")[:6] for row in parallel[2]], [row.split(",")[:6] for row in serial[2]])
+        self.assertEqual(parallel[3], serial[3])
+        self.assertEqual(parallel[0]["games"], serial[0]["games"])
+        self.assertEqual(parallel[0]["termination_counts"], serial[0]["termination_counts"])
+
+    def test_jobs_range(self):
+        import subprocess
+        for bad in ("0", "5"):
+            result = subprocess.run([sys.executable, str(ROOT / "tools/arena.py"), "--config", "missing.json",
+                                     "--output", "unused", "--jobs", bad], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("--jobs must be in 1..4", result.stderr)
+
     def test_referee_exact_five(self):
         for rules, expected in (("freestyle", "black_win"), ("exact-five", "ongoing")):
             position = Position(9, rules)

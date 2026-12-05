@@ -9,6 +9,7 @@ import shutil
 import statistics
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from engine_process import Engine, EngineError, parse_stats
@@ -216,7 +217,7 @@ def summarize(records):
     return summary
 
 
-def run_match(config, output):
+def run_match(config, output, jobs=1):
     openings = load_openings(Path(config["openings"]), config["size"], config["rules"], config.get("rules_options"))
     pairs = config.get("pairs", len(openings))
     if type(pairs) is not int or pairs < 1 or pairs > len(openings):
@@ -235,10 +236,16 @@ def run_match(config, output):
          (output / "moves.csv").open("w", newline="", encoding="utf-8") as statistics_file:
         writer = csv.DictWriter(statistics_file, fieldnames=["game_id", "ply", "side", "engine", "row", "col", "wall_ms", "depth", "nodes", "elapsed_ms", "stop", "tt_hits", "vcf_nodes"])
         writer.writeheader()
-        for index, opening in enumerate(schedule[:pairs]):
-            for black in ("a", "b"):
-                game_id = f"{index:04d}-{black}"
-                record = run_game(config, opening, black, game_id, logs)
+        tasks = [(opening, black, f"{index:04d}-{black}")
+                 for index, opening in enumerate(schedule[:pairs]) for black in ("a", "b")]
+        # Games run concurrently (the work is in the engine processes), but
+        # results are consumed in schedule order so every output file has the
+        # same layout as a serial run.
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = [pool.submit(run_game, config, opening, black, game_id, logs)
+                       for opening, black, game_id in tasks]
+            for (opening, black, game_id), future in zip(tasks, futures):
+                record = future.result()
                 records.append(record)
                 games.write(json.dumps(record, separators=(",", ":")) + "\n")
                 games.flush()
@@ -259,9 +266,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="new output directory")
+    parser.add_argument("--jobs", type=int, default=1, help="concurrent games, 1..4 (keep low for timed matches)")
     args = parser.parse_args()
+    if not 1 <= args.jobs <= 4:
+        parser.error("--jobs must be in 1..4")
     try:
-        summary = run_match(resolve_config(args.config.resolve()), args.output.resolve())
+        summary = run_match(resolve_config(args.config.resolve()), args.output.resolve(), args.jobs)
         return 0 if set(summary["termination_counts"]) <= {"normal"} else 1
     except (ValueError, OSError, KeyError) as exc:
         print(f"arena: {exc}", file=sys.stderr)
