@@ -21,6 +21,51 @@ class CourseTerminalTests(unittest.TestCase):
         self.assertNotIn("VCF disabled", enabled.stdout)
         self.assertNotIn("VCF unsupported", enabled.stdout)
 
+    def test_three_second_profile(self):
+        for value in ("0", "2801", "3000", "15000"):
+            self.assertEqual(run("quit\n", "--time-ms", value).returncode, 2, value)
+        self.assertEqual(run("quit\n", "--time-ms", "2800").returncode, 0)
+        default = subprocess.run([EXECUTABLE, "--mode", "course", "--help"], capture_output=True, text=True)
+        self.assertIn("course default: 2500", default.stdout)
+        self.assertIn("3000 ms forfeit", default.stdout)
+
+    def test_max_time_is_reported(self):
+        result = run("quit\n", "--human", "white")
+        self.assertRegex(result.stdout,
+            r"Thinking: \d+\.\d{2} s \| Average: \d+\.\d{2} s \| Max: \d+\.\d{2} s \| AI moves: 1")
+
+    def last_score(self, result):
+        return re.findall(r"Match: You (\d+) - (\d+) AI", result.stdout)[-1]
+
+    def test_swap_and_match_score(self):
+        # Human (black) resigns game 1, swap, AI plays black in game 2.
+        result = run("H8\nresign\nswap\nquit\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.last_score(result), ("0", "1"))
+        self.assertIn("You are white.", result.stdout)
+        self.assertIn("AI black: H8", result.stdout)
+        # A second resignation, now with the human holding white, is credited to the AI again.
+        again = run("H8\nresign\nswap\nresign\nnew\nquit\n")
+        self.assertEqual(self.last_score(again), ("0", "2"))
+
+    def test_swap_mid_game_does_not_score(self):
+        result = run("H8\nswap\nquit\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.last_score(result), ("0", "0"))
+        self.assertIn("You are white.", result.stdout)
+
+    def test_undo_after_game_over_retracts_score(self):
+        result = run("H8\nresign\nundo\nswap\nquit\n")
+        scores = re.findall(r"Match: You (\d+) - (\d+) AI", result.stdout)
+        self.assertIn(("0", "1"), scores)
+        self.assertEqual(scores[-1], ("0", "0"))
+
+    def test_two_player_match_score(self):
+        result = run("H8\nresign\nswap\nH8\nresign\nnew\nquit\n", "--mode", "pvp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Game 1: white (B) to move resigns -> A scores. Game 2: A now holds white and resigns -> B scores.
+        self.assertEqual(re.findall(r"Match: A (\d+) - (\d+) B", result.stdout)[-1], ("1", "1"))
+
     def test_coordinate_orientation_and_last_move(self):
         result = run("A1\np15\nH+8\nH8 extra\nh8\no15\nquit\n", "--mode", "pvp")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -39,13 +84,14 @@ class CourseTerminalTests(unittest.TestCase):
         result = run("quit\n", "--human", "white")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("AI black: H8", result.stdout)
-        self.assertRegex(result.stdout, r"Thinking: \d+\.\d{2} s \| Average: \d+\.\d{2} s \| AI moves: 1")
+        self.assertRegex(result.stdout, r"Thinking: \d+\.\d{2} s \| Average: \d+\.\d{2} s \| Max: \d+\.\d{2} s \| AI moves: 1")
         result = run("H8\nnew\nH8\nundo\nH8\nquit\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        times = re.findall(r"Thinking: (\d+\.\d{2}) s \| Average: (\d+\.\d{2}) s \| AI moves: (\d+)", result.stdout)
+        times = re.findall(r"Thinking: (\d+\.\d{2}) s \| Average: (\d+\.\d{2}) s \| Max: (\d+\.\d{2}) s \| AI moves: (\d+)", result.stdout)
         self.assertEqual(len(times), 3)
-        for duration, average, count in times:
+        for duration, average, longest, count in times:
             self.assertEqual(duration, average)
+            self.assertEqual(duration, longest)
             self.assertEqual(count, "1")
 
     def test_foul_loss_undo_and_restart(self):

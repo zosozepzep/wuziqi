@@ -19,7 +19,7 @@ static void usage(FILE *output)
         "  --white-opening any|upper|lower (course2025 only; default: any)\n"
         "  --draw-rule white|draw         (course2025 only; default: white, a full board counts for white)\n"
         "  --depth 1..12                  (default: 6)\n"
-        "  --time-ms N                    (default: 1000; 0 disables)\n"
+        "  --time-ms N                    (default: 1000; course default: 2500; 0 disables)\n"
         "  --nodes N                      (default: 0, unlimited)\n"
         "  --candidates 0..361            (default: 16; 0 = all nearby)\n"
         "  --tt-mb 0..256                 (default: 4; 0 disables cache)\n"
@@ -31,7 +31,7 @@ static void usage(FILE *output)
         "  --version\n"
         "  --help\n"
         "course/pvp: 15x15, A1..O15; other adapters: row column, starting at 1.\n"
-        "course time budget: 1..14000 ms, with a historical 15000 ms forfeit limit.\n"
+        "course time budget: 1..2800 ms, below the 3000 ms forfeit limit per move.\n"
         "exact-five does not implement Renju forbidden moves.\n");
 }
 
@@ -51,7 +51,7 @@ static int number(const char *text, uint64_t maximum, uint64_t *value)
 
 int main(int argc, char **argv)
 {
-    int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0;
+    int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0;
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
     const RuleSet *rules = rules_freestyle();
@@ -120,7 +120,7 @@ int main(int argc, char **argv)
             explicit_vcf = 1;
         } else if (strcmp(option, "--time-ms") == 0 || strcmp(option, "--nodes") == 0 || strcmp(option, "--vcf-nodes") == 0) {
             if (!number(value, UINT64_MAX, &parsed)) goto bad;
-            if (strcmp(option, "--time-ms") == 0) limits.time_limit_ms = parsed;
+            if (strcmp(option, "--time-ms") == 0) { limits.time_limit_ms = parsed; explicit_time = 1; }
             else if (strcmp(option, "--nodes") == 0) limits.node_limit = parsed;
             else limits.vcf_nodes = parsed;
         } else goto bad;
@@ -142,8 +142,9 @@ bad:
         fputs("Opening options require --rules course2025.\n", stderr);
         return 2;
     }
-    if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 14000)) {
-        fputs("Course mode requires --time-ms 1..14000 (margin below the 15 s limit).\n", stderr);
+    if (!strcmp(mode, "course") && !explicit_time) limits.time_limit_ms = 2500;
+    if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 2800)) {
+        fputs("Course mode requires --time-ms 1..2800 (margin below the 3000 ms forfeit limit).\n", stderr);
         return 2;
     }
     if (!game_init(&game, size, rules)) return 2;
