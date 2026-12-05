@@ -15,6 +15,19 @@ def run_game(commands="", *options):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_bench_is_deterministic(self):
+        runs = [subprocess.run([EXECUTABLE, "--mode", "bench", "--depth", "4"], capture_output=True, text=True, timeout=60)
+                for _ in range(2)]
+        for run_ in runs:
+            self.assertEqual(run_.returncode, 0, run_.stderr)
+        lines = [r.stdout.splitlines() for r in runs]
+        self.assertEqual(len(lines[0]), 4)
+        for index, line in enumerate(lines[0][:3]):
+            self.assertRegex(line, rf"^BENCH position={index + 1} depth=4 nodes=\d+ ms=\d+$")
+        self.assertRegex(lines[0][-1], r"^BENCH total nodes=\d+ ms=\d+ nps=\d+$")
+        nodes = [[re.search(r"nodes=(\d+)", line).group(1) for line in run_] for run_ in lines]
+        self.assertEqual(nodes[0], nodes[1])
+        self.assertGreater(int(nodes[0][-1]), 100)
     def test_analysis_stats_and_feature_switches(self):
         result = run_game("info\nstats\nplay 8 8\nanalyze\nstats\nstatus\nvcf\nstatus\nquit\n",
                           "--tt-mb", "0", "--ordering", "0", "--incremental", "0", "--vcf-depth", "0")

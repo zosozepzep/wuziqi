@@ -10,7 +10,7 @@ static void usage(FILE *output)
 {
     fprintf(output,
         "Usage: gomoku [options]\n"
-        "  --mode human|selfplay|protocol|course|pvp (default: human)\n"
+        "  --mode human|selfplay|protocol|course|pvp|bench (default: human)\n"
         "  --human black|white            (default: black)\n"
         "  --size 5..19                   (default: 15)\n"
         "  --rules freestyle|exact-five|course2025\n"
@@ -34,6 +34,7 @@ static void usage(FILE *output)
         "  --version\n"
         "  --help\n"
         "course/pvp: 15x15, A1..O15; other adapters: row column, starting at 1.\n"
+        "bench: fixed positions at --depth (default 8), course2025 unless --rules is given; budgets ignored.\n"
         "course time budget: 1..2800 ms, below the 3000 ms forfeit limit per move.\n"
         "exact-five does not implement Renju forbidden moves.\n");
 }
@@ -54,7 +55,7 @@ static int number(const char *text, uint64_t maximum, uint64_t *value)
 
 int main(int argc, char **argv)
 {
-    int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0;
+    int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0, explicit_depth = 0;
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
     const RuleSet *rules = rules_freestyle();
@@ -73,7 +74,7 @@ int main(int argc, char **argv)
         value = argv[i];
         if (strcmp(option, "--mode") == 0) {
             if (strcmp(value, "human") && strcmp(value, "selfplay") && strcmp(value, "protocol") &&
-                strcmp(value, "course") && strcmp(value, "pvp")) goto bad;
+                strcmp(value, "course") && strcmp(value, "pvp") && strcmp(value, "bench")) goto bad;
             mode = value;
         } else if (strcmp(option, "--human") == 0) {
             if (strcmp(value, "black") == 0) human_side = STONE_BLACK;
@@ -106,6 +107,7 @@ int main(int argc, char **argv)
         } else if (strcmp(option, "--depth") == 0) {
             if (!number(value, AI_MAX_DEPTH, &parsed) || parsed == 0) goto bad;
             limits.max_depth = (int)parsed;
+            explicit_depth = 1;
         } else if (strcmp(option, "--candidates") == 0) {
             if (!number(value, GOMOKU_MAX_CELLS, &parsed)) goto bad;
             limits.max_candidates = (int)parsed;
@@ -138,7 +140,7 @@ bad:
         usage(stderr);
         return 2;
     }
-    if (!explicit_rules && (!strcmp(mode, "course") || !strcmp(mode, "pvp"))) rules = &course_rules;
+    if (!explicit_rules && (!strcmp(mode, "course") || !strcmp(mode, "pvp") || !strcmp(mode, "bench"))) rules = &course_rules;
     /* Course VCF is available, but the short-budget development comparison
      * has not established a strength gain. Keep it opt-in for this ruleset. */
     if (rules == &course_rules && !explicit_vcf) limits.vcf_depth = 0;
@@ -154,6 +156,13 @@ bad:
     if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 2800)) {
         fputs("Course mode requires --time-ms 1..2800 (margin below the 3000 ms forfeit limit).\n", stderr);
         return 2;
+    }
+    if (!strcmp(mode, "bench")) {
+        if (size != 15) { fputs("Bench mode requires --size 15.\n", stderr); return 2; }
+        limits.time_limit_ms = 0;
+        limits.node_limit = 0;
+        if (!explicit_depth) limits.max_depth = 8;
+        return bench_run(rules, &limits, stdout);
     }
     if (!game_init(&game, size, rules)) return 2;
     if (!strcmp(mode, "course") || !strcmp(mode, "pvp")) {

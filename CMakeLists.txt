@@ -25,7 +25,7 @@ target_link_libraries(gomoku_ai PUBLIC gomoku_core)
 
 add_library(gomoku_adapters
     src/adapters/common.c src/adapters/terminal.c src/adapters/text_protocol.c
-    src/adapters/course_terminal.c)
+    src/adapters/course_terminal.c src/adapters/bench.c)
 target_link_libraries(gomoku_adapters PUBLIC gomoku_core gomoku_ai)
 
 add_executable(gomoku src/main.c src/platform/clock.c)
