@@ -88,7 +88,8 @@ class ToolTests(unittest.TestCase):
         position, moves = Position(5, "freestyle"), []
         for index in range(25):
             row, col = (black if index % 2 == 0 else white)[index // 2]
-            moves.append({"side": position.side_name, "row": row, "col": col, "source": "a" if index % 2 == 0 else "b"})
+            moves.append({"side": position.side_name, "row": row, "col": col, "wall_ms": 1.0,
+                          "source": "a" if index % 2 == 0 else "b"})
             position.play(row, col)
         self.assertEqual(position.result, "draw")
         return {"schema_version": 1, "size": 5, "rules": "freestyle", "black": "a", "white": "b", "moves": moves,
