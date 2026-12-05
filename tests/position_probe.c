@@ -16,7 +16,7 @@ int main(int argc, char **argv)
     SearchLimits limits = ai_default_limits();
     SearchResult result;
     const RuleSet *rules;
-    CourseRuleConfig course_config = {1, WHITE_OPEN_ANY};
+    CourseRuleConfig course_config = {1, WHITE_OPEN_ANY, 0};
     RuleSet course_rules = rules_course2025(&course_config);
     Stone side;
     FILE *file;

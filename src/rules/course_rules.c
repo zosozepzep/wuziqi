@@ -222,19 +222,22 @@ static int may_create_threat(const Board *board, Move move, Stone side, const vo
     return 0;
 }
 
+static GameResult full_board_result(const void *context)
+{
+    return ((const CourseRuleConfig *)context)->plain_draw ? GAME_DRAW : GAME_WHITE_WIN;
+}
+
 static GameResult after_move(const Board *board, Move move, const void *context)
 {
     GameResult result = line_result(board, move);
-    (void)context;
     if (result != GAME_ONGOING) return result;
     if (course_foul_after_move(board, move) != COURSE_NO_FOUL) return GAME_WHITE_WIN;
-    return board_is_full(board) ? GAME_DRAW : GAME_ONGOING;
+    return board_is_full(board) ? full_board_result(context) : GAME_ONGOING;
 }
 
 static GameResult position_result(const Board *board, const void *context)
 {
     int row, col;
-    (void)context;
     /* A raw board has no last-move history. Only scan completed winning lines;
      * played fouls are adjudicated by Game using after_move. */
     for (row = 0; row < board->size; ++row)
@@ -243,20 +246,19 @@ static GameResult position_result(const Board *board, const void *context)
             GameResult result = line_result(board, move);
             if (result != GAME_ONGOING) return result;
         }
-    return board_is_full(board) ? GAME_DRAW : GAME_ONGOING;
+    return board_is_full(board) ? full_board_result(context) : GAME_ONGOING;
 }
 
 static GameResult no_moves_result(const Board *board, Stone side, const void *context)
 {
-    (void)context;
-    if (board_is_full(board)) return GAME_DRAW;
+    if (board_is_full(board)) return full_board_result(context);
     /* With empty points remaining, a black player forced into a foul loses. */
     return side == STONE_BLACK ? GAME_WHITE_WIN : GAME_BLACK_WIN;
 }
 
 RuleSet rules_course2025(const CourseRuleConfig *config)
 {
-    static const CourseRuleConfig defaults = {1, WHITE_OPEN_ANY};
+    static const CourseRuleConfig defaults = {1, WHITE_OPEN_ANY, 0};
     /* Exact five has priority over every foul, so a nonoccupying opponent
      * placement cannot invalidate a winning point. General forbidden-move
      * legality is still nonlocal; RULES_LOCAL_LINES must remain unset. */

@@ -65,8 +65,25 @@ def command_for(config, key):
     return command
 
 
-def expected_play(position, side, row, col):
-    return f"OK {side} {row + 1} {col + 1} {position.result}"
+def final_result(board_result, black, white, draw_white_wins):
+    """Match result ("a_win", "b_win" or "draw") for a finished board."""
+    if board_result == "draw":
+        return white + "_win" if draw_white_wins else "draw"
+    return (black if board_result == "black_win" else white) + "_win"
+
+
+def outcome_matches(engine_outcome, referee_result, draw_white_wins):
+    """The referee keeps calling a full board a draw; engines built for the
+    2026 rule report it as a white win, frozen baselines still say draw."""
+    if engine_outcome == referee_result:
+        return True
+    return draw_white_wins and referee_result == "draw" and engine_outcome == "white_win"
+
+
+def play_acknowledged(response, position, side, row, col, draw_white_wins):
+    fields = response.split()
+    return (len(fields) == 5 and fields[:4] == ["OK", side, str(row + 1), str(col + 1)]
+            and outcome_matches(fields[4], position.result, draw_white_wins))
 
 
 def run_game(config, opening, black, game_id, log_directory):
@@ -77,6 +94,9 @@ def run_game(config, opening, black, game_id, log_directory):
         "rules_version": 1, "black": black, "white": white, "seed": config.get("seed", 1),
         "engines": config["engines"], "limits": {k: config.get(k) for k in ("time_ms", "nodes", "depth", "hard_timeout_ms")},
         "moves": [], "result": "incomplete", "termination": "move_limit", "trainable": False}
+    draw_white_wins = bool(config.get("draw_white_wins", False))
+    if draw_white_wins:
+        record["draw_white_wins"] = True
     if position.rules == "course2025":
         record["rules_options"] = position.rules_options
     clients = {}
@@ -100,7 +120,7 @@ def run_game(config, opening, black, game_id, log_directory):
             for key, client in clients.items():
                 responsible = key
                 response, _ = client.request(f"play {row + 1} {col + 1}")
-                if response != expected_play(position, side, row, col):
+                if not play_acknowledged(response, position, side, row, col, draw_white_wins):
                     raise EngineError("protocol_error", f"opening acknowledgement: {response}")
         while position.result == "ongoing" and len(position.moves) < config.get("max_moves", position.size ** 2):
             side = position.side_name
@@ -125,17 +145,16 @@ def run_game(config, opening, black, game_id, log_directory):
             record["moves"].append(entry)
             if position.rules == "course2025" and position.board_reason in ("overline", "double_four", "double_three"):
                 raise EngineError("forbidden_move", position.board_reason)
-            if fields[4] != position.result:
+            if not outcome_matches(fields[4], position.result, draw_white_wins):
                 raise EngineError("protocol_error", "engine outcome disagrees with independent referee")
             entry["stats"] = clients[key].stats()
             responsible = other
             response, _ = clients[other].request(f"play {row + 1} {col + 1}")
-            if response != expected_play(position, side, row, col):
+            if not play_acknowledged(response, position, side, row, col, draw_white_wins):
                 raise EngineError("protocol_error", f"move acknowledgement: {response}")
         if position.result != "ongoing":
             record["termination"], record["trainable"] = "normal", True
-            record["result"] = "draw" if position.result == "draw" else (
-                black + "_win" if position.result == "black_win" else white + "_win")
+            record["result"] = final_result(position.result, black, white, draw_white_wins)
     except EngineError as exc:
         record["termination"], record["detail"] = exc.reason, str(exc)[:1000]
         record["failed_engine"] = responsible

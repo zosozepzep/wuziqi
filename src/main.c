@@ -17,6 +17,7 @@ static void usage(FILE *output)
         "                                (default: course2025 in course/pvp; else freestyle)\n"
         "  --center-first 0|1             (course2025 only; default: 1)\n"
         "  --white-opening any|upper|lower (course2025 only; default: any)\n"
+        "  --draw-rule white|draw         (course2025 only; default: white, a full board counts for white)\n"
         "  --depth 1..12                  (default: 6)\n"
         "  --time-ms N                    (default: 1000; 0 disables)\n"
         "  --nodes N                      (default: 0, unlimited)\n"
@@ -54,7 +55,7 @@ int main(int argc, char **argv)
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
     const RuleSet *rules = rules_freestyle();
-    CourseRuleConfig course_config = {1, WHITE_OPEN_ANY};
+    CourseRuleConfig course_config = {1, WHITE_OPEN_ANY, 0};
     RuleSet course_rules = rules_course2025(&course_config);
     SearchLimits limits = ai_default_limits();
     Game game;
@@ -89,6 +90,11 @@ int main(int argc, char **argv)
             if (strcmp(value, "any") == 0) course_config.white_opening = WHITE_OPEN_ANY;
             else if (strcmp(value, "upper") == 0) course_config.white_opening = WHITE_OPEN_UPPER;
             else if (strcmp(value, "lower") == 0) course_config.white_opening = WHITE_OPEN_LOWER;
+            else goto bad;
+            opening_option = 1;
+        } else if (strcmp(option, "--draw-rule") == 0) {
+            if (strcmp(value, "white") == 0) course_config.plain_draw = 0;
+            else if (strcmp(value, "draw") == 0) course_config.plain_draw = 1;
             else goto bad;
             opening_option = 1;
         } else if (strcmp(option, "--size") == 0) {

@@ -29,7 +29,7 @@ static void cache_make_unmake(void)
 {
     int region;
     for (region = 0; region < 3; ++region) {
-        CourseRuleConfig config = {1, (WhiteOpening)region};
+        CourseRuleConfig config = {1, (WhiteOpening)region, 0};
         RuleSet rules = rules_course2025(&config);
         Board board;
         SearchPosition position;

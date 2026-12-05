@@ -64,6 +64,48 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(summary["draw"], 0)
         self.assertIsNone(summary["a_score_rate"])
 
+    def test_draw_white_wins_scoring(self):
+        from arena import final_result
+        self.assertEqual(final_result("draw", "a", "b", False), "draw")
+        self.assertEqual(final_result("draw", "a", "b", True), "b_win")
+        self.assertEqual(final_result("black_win", "a", "b", True), "a_win")
+        self.assertEqual(final_result("white_win", "b", "a", False), "a_win")
+
+    def test_engine_outcome_tolerates_draw_rule(self):
+        from arena import outcome_matches
+        self.assertTrue(outcome_matches("white_win", "draw", True))
+        self.assertFalse(outcome_matches("white_win", "draw", False))
+        self.assertTrue(outcome_matches("draw", "draw", True))
+        self.assertFalse(outcome_matches("black_win", "draw", True))
+        self.assertTrue(outcome_matches("ongoing", "ongoing", True))
+        self.assertFalse(outcome_matches("white_win", "ongoing", True))
+
+    def drawn_record(self):
+        # 5x5 freestyle board with no five: rows alternate BBWWB / WWBBW style blocks.
+        rows = ["XXOOX", "OOXXO", "XXOXX", "OOXOO", "XOXOX"]
+        black = [(r, c) for r in range(5) for c in range(5) if rows[r][c] == "X"]
+        white = [(r, c) for r in range(5) for c in range(5) if rows[r][c] == "O"]
+        position, moves = Position(5, "freestyle"), []
+        for index in range(25):
+            row, col = (black if index % 2 == 0 else white)[index // 2]
+            moves.append({"side": position.side_name, "row": row, "col": col, "source": "a" if index % 2 == 0 else "b"})
+            position.play(row, col)
+        self.assertEqual(position.result, "draw")
+        return {"schema_version": 1, "size": 5, "rules": "freestyle", "black": "a", "white": "b", "moves": moves,
+                "position_sha256": position.digest(), "board_result": "draw", "result": "draw",
+                "termination": "normal", "trainable": True}
+
+    def test_records_validate_with_and_without_draw_rule(self):
+        record = self.drawn_record()
+        validate_record(record)                      # legacy record, no draw_white_wins field
+        scored = dict(record, draw_white_wins=True, result="b_win")
+        validate_record(scored)
+        with self.assertRaises(ValueError):
+            validate_record(dict(record, result="b_win"))
+        with self.assertRaises(ValueError):
+            validate_record(dict(record, draw_white_wins=True))
+        self.assertEqual(summarize([scored])["b_win"], 1)
+
     def test_referee_exact_five(self):
         for rules, expected in (("freestyle", "black_win"), ("exact-five", "ongoing")):
             position = Position(9, rules)

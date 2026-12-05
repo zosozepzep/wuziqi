@@ -117,7 +117,8 @@ def validate_record(record):
     if reason == "normal":
         if position.rules == "course2025" and position.board_reason in ("overline", "double_four", "double_three"):
             raise ValueError("forbidden move cannot be a normal training game")
-        expected = "draw" if position.result == "draw" else (
+        drawn = record["white"] + "_win" if record.get("draw_white_wins") else "draw"
+        expected = drawn if position.result == "draw" else (
             record["black"] + "_win" if position.result == "black_win" else
             record["white"] + "_win" if position.result == "white_win" else None)
         if expected != result or not record["trainable"]:

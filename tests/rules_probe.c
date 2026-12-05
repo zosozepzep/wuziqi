@@ -22,6 +22,7 @@ int main(void)
         move.col = col;
         config.center_first = center;
         config.white_opening = (WhiteOpening)opening;
+        config.plain_draw = 1; /* The Python oracle keeps reporting a plain draw. */
         rules = rules_course2025(&config);
         board_init(&board, 15);
         for (i = 0; i < 225; ++i) {

@@ -35,7 +35,7 @@ static void fixture(const char *black, const char *white, const char *last, Cour
     for (symmetry = 0; symmetry < 8; ++symmetry) {
         Board board, before;
         Move move = transform(coord(last), symmetry);
-        CourseRuleConfig config = {0, WHITE_OPEN_ANY};
+        CourseRuleConfig config = {0, WHITE_OPEN_ANY, 0};
         RuleSet rules = rules_course2025(&config);
         board_init(&board, 15);
         for (row = 0; row < 15; ++row) for (col = 0; col < 15; ++col) {
@@ -84,9 +84,22 @@ static void shapes(void)
     fixture("H9 I9 G8 J8 G7 J7 H6 I6 H8 I8 I7", "", "H7", COURSE_DOUBLE_FOUR);
 }
 
+static Board full_board_without_line(void)
+{
+    Board board;
+    int row, col;
+    board_init(&board, 15);
+    for (row = 0; row < 15; ++row) for (col = 0; col < 15; ++col) {
+        Move at = {row, col};
+        CHECK(board_place(&board, at, (row + 2 * col) % 4 < 2 ? STONE_BLACK : STONE_WHITE));
+    }
+    return board;
+}
+static Move last_move_of(const Board *board) { Move m = {board->size - 1, board->size - 1}; return m; }
+
 static void game_and_opening(void)
 {
-    CourseRuleConfig config = {1, WHITE_OPEN_UPPER};
+    CourseRuleConfig config = {1, WHITE_OPEN_UPPER, 0};
     RuleSet rules = rules_course2025(&config);
     Game game;
     Board board;
@@ -121,23 +134,49 @@ static void game_and_opening(void)
     CHECK(rules_position_result(&rules, &board) == GAME_BLACK_WIN);
     stones(&board, "I8", STONE_BLACK);
     CHECK(rules_after_move(&rules, &board, coord("I8")) == GAME_WHITE_WIN);
-    {
-        int row, col;
-        board_init(&board, 15);
-        for (row = 0; row < 15; ++row) for (col = 0; col < 15; ++col) {
-            Move at = {row, col};
-            CHECK(board_place(&board, at, (row + 2 * col) % 4 < 2 ? STONE_BLACK : STONE_WHITE));
-        }
-        CHECK(board.move_count == 225);
-        CHECK(rules_position_result(&rules, &board) == GAME_DRAW);
-        CHECK(rules_after_move(&rules, &board, coord("O15")) == GAME_DRAW);
-    }
+    config.plain_draw = 1;
+    board = full_board_without_line();
+    CHECK(board.move_count == 225);
+    CHECK(rules_position_result(&rules, &board) == GAME_DRAW);
+    CHECK(rules_after_move(&rules, &board, last_move_of(&board)) == GAME_DRAW);
+}
+
+static void test_full_board_counts_for_white(void)
+{
+    CourseRuleConfig white_wins = {0, WHITE_OPEN_ANY, 0}, plain = {0, WHITE_OPEN_ANY, 1};
+    RuleSet a = rules_course2025(&white_wins), b = rules_course2025(&plain), c = rules_course2025(NULL);
+    Board full = full_board_without_line();
+    Move last = last_move_of(&full);
+    CHECK(rules_after_move(&a, &full, last) == GAME_WHITE_WIN);
+    CHECK(rules_position_result(&a, &full) == GAME_WHITE_WIN);
+    CHECK(rules_no_moves_result(&a, &full, STONE_BLACK) == GAME_WHITE_WIN);
+    CHECK(rules_after_move(&b, &full, last) == GAME_DRAW);
+    CHECK(rules_position_result(&b, &full) == GAME_DRAW);
+    CHECK(rules_no_moves_result(&b, &full, STONE_BLACK) == GAME_DRAW);
+    CHECK(rules_after_move(&c, &full, last) == GAME_WHITE_WIN);
+}
+
+static void test_last_stone_five_beats_full_board(void)
+{
+    /* Column A becomes W B B B B B W from row 1: an exact black five completed by stone 225. */
+    RuleSet rules = rules_course2025(NULL);
+    Board board = full_board_without_line();
+    board_remove(&board, coord("A1")); board_remove(&board, coord("A3")); board_remove(&board, coord("A4"));
+    stones(&board, "A1", STONE_WHITE);
+    stones(&board, "A3", STONE_BLACK);
+    CHECK(board.move_count == 224);
+    CHECK(rules_position_result(&rules, &board) == GAME_ONGOING);
+    CHECK(rules.is_winning_move(&board, coord("A4"), STONE_BLACK, rules.context));
+    stones(&board, "A4", STONE_BLACK);
+    CHECK(board.move_count == 225);
+    CHECK(rules_after_move(&rules, &board, coord("A4")) == GAME_BLACK_WIN);
+    CHECK(rules_position_result(&rules, &board) == GAME_BLACK_WIN);
 }
 
 static void search_contract(void)
 {
     Board board, before;
-    CourseRuleConfig config = {0, WHITE_OPEN_ANY};
+    CourseRuleConfig config = {0, WHITE_OPEN_ANY, 0};
     RuleSet rules = rules_course2025(&config);
     SearchLimits limits = ai_default_limits();
     SearchResult result, plain;
@@ -173,7 +212,7 @@ static void search_contract(void)
 static void forced_foul_is_loss(void)
 {
     Board board;
-    CourseRuleConfig config = {0, WHITE_OPEN_ANY};
+    CourseRuleConfig config = {0, WHITE_OPEN_ANY, 0};
     RuleSet rules = rules_course2025(&config);
     SearchLimits limits = ai_default_limits();
     SearchResult result;
@@ -229,6 +268,8 @@ int main(void)
 {
     shapes();
     game_and_opening();
+    test_full_board_counts_for_white();
+    test_last_stone_five_beats_full_board();
     search_contract();
     forced_foul_is_loss();
     vcf_budget();
