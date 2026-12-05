@@ -92,6 +92,7 @@ class ToolTests(unittest.TestCase):
             position.play(row, col)
         self.assertEqual(position.result, "draw")
         return {"schema_version": 1, "size": 5, "rules": "freestyle", "black": "a", "white": "b", "moves": moves,
+                "opening_family": "fixture",
                 "position_sha256": position.digest(), "board_result": "draw", "result": "draw",
                 "termination": "normal", "trainable": True}
 
