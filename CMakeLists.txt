@@ -73,6 +73,9 @@ if(BUILD_TESTING)
         add_test(NAME course_vcf_proofs COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_course_vcf.py $<TARGET_FILE:gomoku_probe>)
         set_tests_properties(course_vcf_proofs PROPERTIES TIMEOUT 60)
+        add_test(NAME yixin_diagnostics COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_diagnostics.py $<TARGET_FILE:gomoku_probe>)
+        set_tests_properties(yixin_diagnostics PROPERTIES TIMEOUT 120)
         add_test(NAME course_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_course_tools.py)
         set_tests_properties(course_tools PROPERTIES TIMEOUT 60)
         add_test(NAME course_rule_differential COMMAND ${Python3_EXECUTABLE}

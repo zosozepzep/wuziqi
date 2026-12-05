@@ -23,8 +23,8 @@ int main(int argc, char **argv)
     char color[16], rule[32], cells[32];
     int size, row, col, i, vcf_only = 0;
     if (argc > 1 && !strcmp(argv[argc - 1], "--vcf-only")) { vcf_only = 1; --argc; }
-    if (argc < 2 || argc > 14) {
-        fprintf(stderr, "Usage: gomoku_probe FILE [depth tt_mb ordering incremental vcf_depth vcf_nodes nodes time_ms center_first white_opening fast_threats window_ordering] [--vcf-only]\n");
+    if (argc < 2 || argc > 15) {
+        fprintf(stderr, "Usage: gomoku_probe FILE [depth tt_mb ordering incremental vcf_depth vcf_nodes nodes time_ms center_first white_opening fast_threats window_ordering keep_fours] [--vcf-only]\n");
         return 2;
     }
     for (i = 2; i < argc; ++i) {
@@ -45,6 +45,7 @@ int main(int argc, char **argv)
         if (i == 11) { if (value > 2) return 2; course_config.white_opening = (WhiteOpening)value; }
         if (i == 12) { if (value > 1) return 2; limits.use_fast_threats = (int)value; }
         if (i == 13) { if (value > 1) return 2; limits.use_window_ordering = (int)value; }
+        if (i == 14) { if (value > 1) return 2; limits.keep_fours = (int)value; }
     }
     file = fopen(argv[1], "r");
     if (!file) return 2;
@@ -100,11 +101,11 @@ int main(int argc, char **argv)
            ",\"threat_checks\":%" PRIu64 ",\"eval_calls\":%" PRIu64 ",\"line_updates\":%" PRIu64
            ",\"tt_bytes\":%zu,\"vcf_nodes\":%" PRIu64 ",\"vcf\":\"%s\",\"stop\":\"%s\""
            ",\"fast_win_checks\":%" PRIu64 ",\"vcf_candidates\":%" PRIu64
-           ",\"vcf_filtered\":%" PRIu64 ",\"vcf_attack_checks\":%" PRIu64 ",\"pv\":[",
+           ",\"vcf_filtered\":%" PRIu64 ",\"vcf_attack_checks\":%" PRIu64 ",\"kept_fours\":%" PRIu64 ",\"pv\":[",
            result.move.row, result.move.col, result.score, result.completed_depth, result.nodes,
            result.elapsed_ms, result.tt_hits, result.tt_cutoffs, result.threat_checks, result.eval_calls,
            result.line_updates, result.tt_bytes, result.vcf_nodes, vcf_status_name(result.vcf_status), search_stop_name(result.stop),
-           result.fast_win_checks, result.vcf_candidates, result.vcf_filtered, result.vcf_attack_checks);
+           result.fast_win_checks, result.vcf_candidates, result.vcf_filtered, result.vcf_attack_checks, result.kept_fours);
     for (i = 0; i < result.pv_length; ++i) printf("%s[%d,%d]", i ? "," : "", result.pv[i].row, result.pv[i].col);
     puts("]}");
     return 0;

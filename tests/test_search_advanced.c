@@ -163,6 +163,43 @@ static void vcf_board(Board *board)
     }
 }
 
+/* Case 0 of data/diagnostics/yixin-v052.json: black to move before ply 25. */
+static void load_diagnostic(Board *board)
+{
+    const Move black[] = {{7,7},{10,9},{6,9},{5,6},{7,6},{8,7},{7,8},{7,9},{8,9},{9,7},{6,10},{5,11}};
+    const Move white[] = {{10,6},{7,5},{8,6},{4,10},{6,7},{9,8},{9,6},{7,10},{9,9},{4,9},{11,7},{8,8}};
+    int i;
+    board_init(board, 15);
+    for (i = 0; i < 12; ++i) {
+        CHECK(board_place(board, black[i], STONE_BLACK));
+        CHECK(board_place(board, white[i], STONE_WHITE));
+    }
+}
+
+static void load_diagnostic_after_bad_move(Board *board)
+{
+    load_diagnostic(board);
+    CHECK(board_place(board, at(6,11), STONE_BLACK));
+}
+
+static void test_fours_survive_truncation(void)
+{
+    /* White's winning VCF starts with the broken four at (12,6). With a cut of
+     * four candidates that move is only searched when fours are exempt. */
+    Board b; SearchLimits limits = ai_default_limits(); SearchResult on, off;
+    load_diagnostic_after_bad_move(&b);
+    limits.max_depth = 2; limits.max_candidates = 4; limits.vcf_depth = 0;
+    limits.use_window_ordering = 0;
+    limits.keep_fours = 1;
+    CHECK(ai_choose_move(&b, STONE_WHITE, rules_freestyle(), &limits, NULL, &on) == AI_OK);
+    limits.keep_fours = 0;
+    CHECK(ai_choose_move(&b, STONE_WHITE, rules_freestyle(), &limits, NULL, &off) == AI_OK);
+    CHECK(on.kept_fours > 0);
+    CHECK(off.kept_fours == 0);
+    limits.keep_fours = 2;
+    CHECK(ai_choose_move(&b, STONE_WHITE, rules_freestyle(), &limits, NULL, &on) == AI_INVALID_ARGUMENT);
+}
+
 static void test_vcf(void)
 {
     Board board, before;
@@ -210,6 +247,7 @@ int main(void)
     test_incremental();
     test_transposition();
     test_equivalence();
+    test_fours_survive_truncation();
     test_vcf();
     puts("PASS: incremental state/hash, TT bounds/collisions, search equivalence, VCF proofs/counterplay/budgets");
     return 0;

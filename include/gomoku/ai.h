@@ -27,6 +27,7 @@ typedef struct {
     uint64_t vcf_nodes; /* Local cap, also charged to node_limit. 0 disables. */
     int use_fast_threats; /* Exact fast win queries/cache and necessary VCF filter. */
     int use_window_ordering; /* Order moves by five-point windows (sees broken fours); 0 = v0.5.2 runs. */
+    int keep_fours; /* Four-making moves survive the max_candidates cut. */
 } SearchLimits;
 
 typedef enum { AI_OK = 0, AI_NO_MOVE, AI_INVALID_ARGUMENT } AIStatus;
@@ -55,6 +56,7 @@ typedef struct {
     Move pv[AI_MAX_PV];
     int pv_length;
     uint64_t fast_win_checks, vcf_candidates, vcf_filtered, vcf_attack_checks;
+    uint64_t kept_fours; /* Moves retained past the candidate cut because they make a four. */
 } SearchResult;
 
 SearchLimits ai_default_limits(void); /* No clock dependency; time disabled. */

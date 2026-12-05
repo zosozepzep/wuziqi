@@ -27,6 +27,7 @@ SearchLimits ai_default_limits(void)
     limits.vcf_nodes = 1000;
     limits.use_fast_threats = 1;
     limits.use_window_ordering = 1;
+    limits.keep_fours = 1;
     return limits;
 }
 
@@ -110,8 +111,18 @@ static void order_moves(Search *search, Stone side, MoveList *list, int ply, Mov
         list->candidates[i].priority = position_move_order(&search->position, list->candidates[i].move, side);
     qsort(list->candidates, (size_t)list->count, sizeof(Candidate), compare_candidates);
     /* Freeze membership before any history-dependent ordering. */
-    if (!list->own_wins && !list->enemy_wins && limits->max_candidates && list->count > limits->max_candidates)
-        list->count = limits->max_candidates;
+    if (!list->own_wins && !list->enemy_wins && limits->max_candidates && list->count > limits->max_candidates) {
+        int kept = limits->max_candidates;
+        /* A move that makes a four forces a reply, so the selective cut must
+         * not hide it. Legality was established by generate_moves. */
+        if (limits->keep_fours)
+            for (i = limits->max_candidates; i < list->count; ++i)
+                if (evaluate_creates_four(&search->position.board, list->candidates[i].move, side)) {
+                    list->candidates[kept++] = list->candidates[i];
+                    ++search->budget.stats->kept_fours;
+                }
+        list->count = kept;
+    }
     if (!limits->use_ordering) return;
     for (i = 0; i < list->count; ++i) {
         Move move = list->candidates[i].move;
@@ -223,7 +234,8 @@ static int valid_limits(const SearchLimits *limits)
         (limits->use_incremental == 0 || limits->use_incremental == 1) &&
         limits->vcf_depth >= 0 && limits->vcf_depth <= AI_MAX_VCF_DEPTH &&
         (limits->use_fast_threats == 0 || limits->use_fast_threats == 1) &&
-        (limits->use_window_ordering == 0 || limits->use_window_ordering == 1);
+        (limits->use_window_ordering == 0 || limits->use_window_ordering == 1) &&
+        (limits->keep_fours == 0 || limits->keep_fours == 1);
 }
 
 AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
