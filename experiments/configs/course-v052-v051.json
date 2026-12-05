@@ -1,0 +1,17 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "rules_options": {"center_first": true, "white_opening": "any"},
+  "seed": 520811,
+  "openings": "data/openings/course-confirm-v052.json",
+  "pairs": 16,
+  "depth": 12,
+  "time_ms": 100,
+  "nodes": 0,
+  "hard_timeout_ms": 500,
+  "engines": {
+    "a": {"name": "v052-fast-threats", "command": ["build/gomoku.exe", "--vcf-depth", "0"]},
+    "b": {"name": "v051-frozen", "command": ["baselines/v0.5.1/gomoku.exe", "--vcf-depth", "0"]}
+  }
+}

@@ -1,0 +1,216 @@
+#include "gomoku/ai.h"
+#include "gomoku/line_rules.h"
+#include "position.h"
+#include "transposition.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+static Move at(int r, int c) { Move m = {r,c}; return m; }
+static unsigned random_state = 7927;
+static unsigned random_next(void) { random_state = random_state * 1664525u + 1013904223u; return random_state; }
+
+static void check_position(SearchPosition *position)
+{
+    SearchPosition reference;
+    SearchResult stats = {0};
+    Move cached[GOMOKU_MAX_CELLS], plain[GOMOKU_MAX_CELLS];
+    int side, row, col;
+    CHECK(position->hash == position_full_hash(&position->board));
+    position_init(&reference, &position->board, position->rules, &position->weights, 0, 0, &stats);
+    for (side = STONE_BLACK; side <= STONE_WHITE; ++side) {
+        int count = position_wins(position, (Stone)side, cached);
+        CHECK(count == position_wins(&reference, (Stone)side, plain));
+        CHECK(memcmp(cached, plain, (size_t)count * sizeof(Move)) == 0);
+        CHECK(position_evaluate(position, (Stone)side) == position_evaluate(&reference, (Stone)side));
+    }
+    for (row = 0; row < position->board.size; ++row)
+        for (col = 0; col < position->board.size; ++col)
+            CHECK(position_nearby(position, at(row,col)) == position_nearby(&reference, at(row,col)));
+}
+
+static void test_incremental(void)
+{
+    int rule, size;
+    for (rule = 0; rule < 2; ++rule) for (size = 5; size <= 19; size += 7) {
+        SearchPosition position;
+        PositionUndo history[80];
+        SearchResult stats = {0};
+        EvaluationWeights weights = evaluation_default_weights();
+        Board board;
+        int ply, count = size * size < 80 ? size * size : 80;
+        board_init(&board, size);
+        position_init(&position, &board, rule ? rules_exact_five() : rules_freestyle(), &weights, 1, 1, &stats);
+        for (ply = 0; ply < count; ++ply) {
+            Move move;
+            do { unsigned index = random_next() % (unsigned)(size * size); move = at((int)index / size, (int)index % size); }
+            while (board_at(&position.board, move) != STONE_EMPTY);
+            position_make(&position, move, ply % 2 ? STONE_WHITE : STONE_BLACK, &history[ply]);
+            check_position(&position);
+        }
+        while (count) { position_unmake(&position, &history[--count]); check_position(&position); }
+        CHECK(memcmp(&position.board, &board, sizeof(board)) == 0);
+    }
+}
+
+static void test_transposition(void)
+{
+    TranspositionTable table;
+    const TTEntry *entry;
+    tt_init(&table, 1);
+    CHECK(table.count > 0);
+    tt_store(&table, 123, 4, 2, 5, AI_MATE_SCORE - 8, TT_EXACT, at(3,4));
+    entry = tt_lookup(&table, 123);
+    CHECK(entry && entry->depth == 4 && entry->extensions == 2);
+    CHECK(tt_score(entry, 2) == AI_MATE_SCORE - 5);
+    CHECK(!tt_lookup(&table, 123 + table.count));
+    tt_store(&table, 123, 4, 1, 5, -AI_MATE_SCORE + 8, TT_LOWER, at(4,3));
+    entry = tt_lookup(&table, 123);
+    CHECK(entry && entry->bound == TT_LOWER && entry->extensions == 1);
+    CHECK(tt_score(entry, 2) == -AI_MATE_SCORE + 5);
+    tt_store(&table, 123 + table.count, 5, 2, 0, 42, TT_UPPER, at(1,2));
+    CHECK(!tt_lookup(&table, 123));
+    CHECK(tt_lookup(&table, 123 + table.count)->score == 42);
+    tt_destroy(&table);
+}
+
+static void test_equivalence(void)
+{
+    const Move moves[] = {{7,7},{8,8},{6,8},{8,6},{5,7},{9,6},{6,6},{9,8}};
+    int scenario, variant, i;
+    uint64_t hits = 0;
+    for (scenario = 0; scenario < 4; ++scenario) {
+        Board board, before;
+        SearchLimits limits = ai_default_limits();
+        SearchResult reference, result;
+        limits.max_depth = 4;
+        limits.max_candidates = 10;
+        limits.vcf_depth = 0;
+        limits.tt_mb = 0;
+        limits.use_ordering = 0;
+        limits.use_incremental = 0;
+        board_init(&board, 15);
+        for (i = 0; i < scenario * 2 + 2; ++i) CHECK(board_place(&board, moves[i], i % 2 ? STONE_WHITE : STONE_BLACK));
+        before = board;
+        CHECK(ai_choose_move(&board, STONE_BLACK, rules_freestyle(), &limits, NULL, &reference) == AI_OK);
+        for (variant = 0; variant < 4; ++variant) {
+            limits.tt_mb = variant & 1 ? 1 : 0;
+            limits.use_incremental = variant & 2 ? 1 : 0;
+            limits.use_ordering = variant == 3;
+            CHECK(ai_choose_move(&board, STONE_BLACK, rules_freestyle(), &limits, NULL, &result) == AI_OK);
+            CHECK(result.score == reference.score);
+            CHECK(result.completed_depth == reference.completed_depth);
+            CHECK(memcmp(&board, &before, sizeof(board)) == 0);
+            hits += result.tt_hits;
+        }
+    }
+    CHECK(hits > 0);
+}
+
+static int immediate(Board *board, Stone side, const RuleSet *rules)
+{
+    int row, col, count = 0;
+    for (row = 0; row < board->size; ++row) for (col = 0; col < board->size; ++col) {
+        Move move = {row,col};
+        if (!rules_is_legal(rules, board, move, side)) continue;
+        board_place(board, move, side);
+        count += result_winner(rules_after_move(rules, board, move)) == side;
+        board_remove(board, move);
+    }
+    return count;
+}
+
+/* Check every possible defender response along the claimed forcing line,
+ * not just the selected principal variation. Non-PV defenses must lose at once. */
+static void verify_proof(Board board, Stone attacker, const RuleSet *rules, const VcfResult *proof)
+{
+    int ply;
+    CHECK(proof->status == VCF_WIN && proof->length > 0 && proof->length % 2 == 1);
+    for (ply = 0; ply < proof->length; ply += 2) {
+        int row, col;
+        Move attack = proof->line[ply];
+        CHECK(rules_is_legal(rules, &board, attack, attacker));
+        board_place(&board, attack, attacker);
+        if (ply == proof->length - 1) {
+            CHECK(result_winner(rules_after_move(rules, &board, attack)) == attacker);
+            return;
+        }
+        CHECK(rules_after_move(rules, &board, attack) == GAME_ONGOING);
+        CHECK(immediate(&board, attacker, rules) > 0);
+        for (row = 0; row < board.size; ++row) for (col = 0; col < board.size; ++col) {
+            Move defense = {row,col};
+            if (!rules_is_legal(rules, &board, defense, stone_other(attacker))) continue;
+            board_place(&board, defense, stone_other(attacker));
+            CHECK(rules_after_move(rules, &board, defense) == GAME_ONGOING);
+            if (!move_equal(defense, proof->line[ply + 1])) CHECK(immediate(&board, attacker, rules) > 0);
+            board_remove(&board, defense);
+        }
+        CHECK(board_place(&board, proof->line[ply + 1], stone_other(attacker)));
+    }
+    CHECK(0);
+}
+
+static void vcf_board(Board *board)
+{
+    const Move black[] = {{4,2},{4,3},{4,5},{2,4},{3,4}};
+    const Move white[] = {{4,1},{0,0},{0,2},{8,8},{8,6}};
+    int i;
+    board_init(board, 9);
+    for (i = 0; i < 5; ++i) {
+        board_place(board, black[i], STONE_BLACK);
+        board_place(board, white[i], STONE_WHITE);
+    }
+}
+
+static void test_vcf(void)
+{
+    Board board, before;
+    SearchLimits limits = ai_default_limits();
+    VcfResult proof;
+    SearchResult move;
+    RuleSet generic = *rules_freestyle();
+    int rule;
+    vcf_board(&board);
+    before = board;
+    limits.vcf_depth = 5;
+    limits.vcf_nodes = 1000;
+    for (rule = 0; rule < 2; ++rule) {
+        const RuleSet *rules = rule ? rules_exact_five() : rules_freestyle();
+        CHECK(ai_find_vcf(&board, STONE_BLACK, rules, &limits, &proof) == AI_OK);
+        CHECK(proof.status == VCF_WIN && proof.length >= 5);
+        verify_proof(board, STONE_BLACK, rules, &proof);
+        CHECK(memcmp(&board, &before, sizeof(board)) == 0);
+    }
+    CHECK(ai_choose_move(&board, STONE_BLACK, rules_freestyle(), &limits, NULL, &move) == AI_OK);
+    CHECK(move.stop == AI_STOP_VCF && move.pv_length >= 5);
+    CHECK(move.nodes == move.vcf_nodes);
+    limits.vcf_depth = 1;
+    CHECK(ai_find_vcf(&board, STONE_BLACK, rules_freestyle(), &limits, &proof) == AI_OK);
+    CHECK(proof.status == VCF_UNKNOWN && proof.length == 0);
+    limits.vcf_depth = 5;
+    limits.node_limit = 1;
+    CHECK(ai_find_vcf(&board, STONE_BLACK, rules_freestyle(), &limits, &proof) == AI_OK);
+    CHECK(proof.status == VCF_UNKNOWN && proof.nodes == 1);
+    limits.node_limit = 0;
+    generic.capabilities = 0;
+    CHECK(ai_find_vcf(&board, STONE_BLACK, &generic, &limits, &proof) == AI_OK);
+    CHECK(proof.status == VCF_UNSUPPORTED);
+    board_init(&board, 9);
+    board_place(&board, at(4,2), STONE_BLACK);
+    board_place(&board, at(4,3), STONE_BLACK);
+    board_place(&board, at(4,5), STONE_BLACK);
+    for (rule = 0; rule < 4; ++rule) board_place(&board, at(0,rule), STONE_WHITE);
+    CHECK(ai_find_vcf(&board, STONE_BLACK, rules_freestyle(), &limits, &proof) == AI_OK);
+    CHECK(proof.status == VCF_NOT_FOUND); /* Opponent wins first: attack is invalid. */
+}
+
+int main(void)
+{
+    test_incremental();
+    test_transposition();
+    test_equivalence();
+    test_vcf();
+    puts("PASS: incremental state/hash, TT bounds/collisions, search equivalence, VCF proofs/counterplay/budgets");
+    return 0;
+}

@@ -1,0 +1,9 @@
+{
+  "root": "../..", "size": 15, "rules": "freestyle", "seed": 20261108,
+  "openings": "data/openings/dev.json", "pairs": 8,
+  "depth": 12, "time_ms": 100, "nodes": 0, "hard_timeout_ms": 500,
+  "engines": {
+    "a": {"name": "candidate-v0.4", "command": ["build/gomoku.exe"]},
+    "b": {"name": "baseline-v0.1", "command": ["baselines/v0.1/gomoku.exe"]}
+  }
+}

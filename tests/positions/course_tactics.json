@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "description": "Course tactics: exact five priority, forbidden points and forced defense; 0-based row/column.",
+  "cases": [
+    {"id":"course_vcf_black_cross","rules":"course2025","size":15,"side":"black","black":[[7,5],[7,6],[7,8],[5,7],[6,7]],"white":[[7,4],[0,0],[0,2],[14,14],[14,12]],"acceptable":[[7,7]],"min_pv":5},
+    {"id":"course_vcf_white_forbidden_defense","rules":"course2025","size":15,"side":"white","black":[[7,6],[7,8],[6,7],[8,7],[2,2]],"white":[[3,3],[4,4],[5,5]],"acceptable":[[6,6]],"min_pv":3},
+    {"id":"course_win_before_overline","rules":"course2025","size":15,"side":"black","black":[[7,3],[7,4],[7,5],[7,6],[4,7],[5,7],[6,7],[8,7],[9,7]],"white":[[7,2]],"acceptable":[[7,7]],"score_min":1000000},
+    {"id":"course_overline_not_win","rules":"course2025","size":15,"side":"black","black":[[7,1],[7,2],[7,3],[7,5],[7,6]],"white":[[0,0],[0,1],[0,2],[0,3]],"acceptable":[[0,4]]},
+    {"id":"course_white_overline_wins","rules":"course2025","size":15,"side":"white","black":[[7,2],[7,9]],"white":[[7,3],[7,4],[7,5],[7,7],[7,8]],"acceptable":[[7,6]],"score_min":1000000},
+    {"id":"course_avoid_double_three","rules":"course2025","size":15,"side":"black","black":[[7,6],[7,8],[6,7],[8,7]],"white":[],"forbidden":[[7,7]]},
+    {"id":"course_avoid_same_line_double_four","rules":"course2025","size":15,"side":"black","black":[[12,1],[12,3],[12,5],[12,7]],"white":[],"forbidden":[[12,4]]},
+    {"id":"course_forbidden_block_loses","rules":"course2025","size":15,"side":"black","black":[[7,6],[7,8],[6,7],[8,7],[2,2]],"white":[[3,3],[4,4],[5,5],[6,6]],"forbidden":[[7,7]],"score_max":-1000000},
+    {"id":"course_old_shape_is_not_terminal","rules":"course2025","size":15,"side":"white","black":[[7,7],[7,6],[7,8],[6,7],[8,7]],"white":[],"forbidden":[]},
+    {"id":"course_opening_center","rules":"course2025","size":15,"side":"black","black":[],"white":[],"acceptable":[[7,7]]},
+    {"id":"course_quiet","kind":"benchmark","rules":"course2025","size":15,"side":"black","black":[[7,7]],"white":[[8,8]]},
+    {"id":"course_middle","kind":"benchmark","rules":"course2025","size":15,"side":"black","black":[[7,7],[6,8],[5,7],[6,6]],"white":[[8,8],[8,6],[9,6],[9,8]]}
+  ]
+}

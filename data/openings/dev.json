@@ -1,0 +1,13 @@
+{
+  "schema_version": 1, "size": 15, "rules": "freestyle", "split": "development",
+  "openings": [
+    {"id":"center","family":"center","moves":[[7,7]]},
+    {"id":"diagonal","family":"diagonal","moves":[[7,7],[8,8],[6,8]]},
+    {"id":"side","family":"side","moves":[[7,7],[7,8],[8,6],[6,8]]},
+    {"id":"wide","family":"wide","moves":[[7,7],[9,7],[6,8],[8,8]]},
+    {"id":"cross","family":"cross","moves":[[7,7],[6,7],[7,8],[8,7],[6,9],[8,9]]},
+    {"id":"edge","family":"edge","moves":[[2,2],[3,3],[2,4],[4,2]]},
+    {"id":"offset","family":"offset","moves":[[5,8],[6,7],[5,6],[7,8]]},
+    {"id":"separated","family":"separated","moves":[[7,7],[5,5],[8,6],[5,7],[9,8],[6,6]]}
+  ]
+}

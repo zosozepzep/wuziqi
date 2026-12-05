@@ -1,0 +1,9 @@
+{
+  "root": "../..", "size": 15, "rules": "freestyle", "seed": 491711,
+  "openings": "data/openings/heldout.json", "pairs": 100,
+  "depth": 12, "time_ms": 50, "nodes": 0, "hard_timeout_ms": 300,
+  "engines": {
+    "a": {"name": "candidate-v0.4", "command": ["build/gomoku.exe"]},
+    "b": {"name": "baseline-v0.1", "command": ["baselines/v0.1/gomoku.exe"]}
+  }
+}

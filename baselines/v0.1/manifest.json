@@ -1,0 +1,17 @@
+{
+  "id": "baseline-v0.1",
+  "compiler": "gcc (MinGW-W64 x86_64-msvcrt-posix-seh, built by Brecht Sanders, r4) 15.2.0",
+  "build": [
+    "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release",
+    "cmake --build build"
+  ],
+  "defaults": {
+    "depth": 4,
+    "time_ms": 1000,
+    "candidates": 16
+  },
+  "sha256": {
+    "source.zip": "a4f5d60d90ac52f1ed5edaf9e3c51a3acba88c5bced744f1e0811037d0ab9f64",
+    "gomoku.exe": "df9df882a01982f86b1675cca4730e9ba9558b8b02423d63b2bba13a61498f2f"
+  }
+}

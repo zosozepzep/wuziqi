@@ -1,0 +1,36 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "freestyle",
+  "seed": 860911,
+  "openings": "data/openings/yixin-dev-freestyle.json",
+  "pairs": 8,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "engines": {
+    "a": {
+      "name": "v052-default",
+      "command": [
+        "baselines/v0.5.2/gomoku.exe"
+      ]
+    },
+    "b": {
+      "name": "Yixin2017",
+      "protocol": "yixin",
+      "command": [
+        "enemy/yixin2017/app/engine.exe"
+      ],
+      "cwd": "enemy/yixin2017/app",
+      "assets": [
+        "config.c",
+        "base.dat"
+      ],
+      "options": {
+        "thread_num": 1,
+        "hash_size": 524288
+      }
+    }
+  }
+}

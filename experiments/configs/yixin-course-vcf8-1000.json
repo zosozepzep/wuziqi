@@ -1,0 +1,42 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "seed": 860911,
+  "openings": "data/openings/yixin-dev-course.json",
+  "pairs": 8,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "engines": {
+    "a": {
+      "name": "v052-course-vcf8",
+      "command": [
+        "baselines/v0.5.2/gomoku.exe",
+        "--vcf-depth",
+        "8"
+      ]
+    },
+    "b": {
+      "name": "Yixin2017",
+      "protocol": "yixin",
+      "command": [
+        "enemy/yixin2017/app/engine.exe"
+      ],
+      "cwd": "enemy/yixin2017/app",
+      "assets": [
+        "config.c",
+        "base.dat"
+      ],
+      "options": {
+        "thread_num": 1,
+        "hash_size": 524288
+      }
+    }
+  },
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "rules_options": {"center_first": true, "white_opening": "any"},
+  "seed": 20261109,
+  "openings": "data/openings/course-dev.json",
+  "pairs": 8,
+  "depth": 12,
+  "time_ms": 100,
+  "nodes": 0,
+  "hard_timeout_ms": 500,
+  "engines": {
+    "a": {"name": "course-vcf-on", "command": ["build/gomoku.exe", "--vcf-depth", "8"]},
+    "b": {"name": "course-vcf-off", "command": ["build/gomoku.exe", "--vcf-depth", "0"]}
+  }
+}

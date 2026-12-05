@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "description": "Independent static tactics and performance fixtures; coordinates are 0-based. Not training data.",
+  "cases": [
+    {"id":"win_before_block","size":15,"side":"black","rules":"freestyle","black":[[7,0],[7,1],[7,2],[7,3]],"white":[[10,0],[10,1],[10,2],[10,3]],"acceptable":[[7,4]],"reason":"Own immediate win takes priority over enemy threat."},
+    {"id":"block_edge","size":15,"side":"black","rules":"freestyle","black":[[7,7]],"white":[[0,0],[0,1],[0,2],[0,3]],"acceptable":[[0,4]],"reason":"Only legal defense against edge four."},
+    {"id":"white_defense","size":15,"side":"white","rules":"freestyle","white":[[7,7]],"black":[[0,0],[0,1],[0,2],[0,3]],"acceptable":[[0,4]],"reason":"Color-swapped edge defense."},
+    {"id":"broken_four","size":15,"side":"black","rules":"freestyle","black":[[7,3],[7,4],[7,6],[7,7]],"white":[[0,0],[1,2],[2,0]],"acceptable":[[7,5]],"reason":"Fill the only gap in a five-stone line."},
+    {"id":"diagonal_defense","size":15,"side":"black","rules":"freestyle","black":[[7,7]],"white":[[0,14],[1,13],[2,12],[3,11]],"acceptable":[[4,10]],"reason":"Anti-diagonal threat at top/right boundary."},
+    {"id":"exact_overline_not_win","size":15,"side":"black","rules":"exact-five","black":[[7,1],[7,2],[7,3],[7,5],[7,6]],"white":[[0,0],[0,1],[0,2],[0,3]],"acceptable":[[0,4]],"reason":"Filling black gap would make six, so white threat must be blocked."},
+    {"id":"create_open_four","size":15,"side":"black","rules":"freestyle","black":[[7,5],[7,6],[7,8]],"white":[[0,0],[0,2]],"acceptable":[[7,7]],"reason":"Creates two distinct winning points."},
+    {"id":"vcf_cross","size":9,"side":"black","rules":"freestyle","black":[[4,2],[4,3],[4,5],[2,4],[3,4]],"white":[[4,1],[0,0],[0,2],[8,8],[8,6]],"acceptable":[[4,4]],"min_pv":5,"reason":"Force a horizontal block, then win by vertical open four; all defenses checked in C tests."},
+    {"id":"vcf_cross_exact","size":9,"side":"black","rules":"exact-five","black":[[4,2],[4,3],[4,5],[2,4],[3,4]],"white":[[4,1],[0,0],[0,2],[8,8],[8,6]],"acceptable":[[4,4]],"min_pv":5,"reason":"Same forcing chain with exact-five rule callbacks."},
+    {"id":"counter_win_prevents_vcf","size":9,"side":"black","rules":"freestyle","black":[[4,2],[4,3],[4,5]],"white":[[0,0],[0,1],[0,2],[0,3]],"acceptable":[[0,4]],"reason":"Opponent wins first if black tries to launch an attack."},
+    {"id":"opening_quiet","kind":"benchmark","size":15,"side":"black","rules":"freestyle","black":[[7,7]],"white":[[8,8]]},
+    {"id":"middle_quiet","kind":"benchmark","size":15,"side":"black","rules":"freestyle","black":[[7,7],[6,8],[5,7],[6,6]],"white":[[8,8],[8,6],[9,6],[9,8]]},
+    {"id":"wide_quiet","kind":"benchmark","size":15,"side":"black","rules":"freestyle","black":[[7,7],[6,8],[5,6]],"white":[[9,7],[8,8],[10,6]]}
+  ]
+}

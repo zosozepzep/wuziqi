@@ -1,0 +1,89 @@
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from arena import run_game, summarize, resolve_config
+from game_record import Position, validate_record
+from generate_openings import generate, family
+
+
+class ToolTests(unittest.TestCase):
+    def config(self, directory, fault="none", limit=25):
+        data = {"root": str(ROOT), "size": 5, "rules": "freestyle", "seed": 17,
+                "time_ms": 0, "depth": 1, "nodes": 1, "max_moves": limit,
+                "hard_timeout_ms": 300, "openings": "unused.json",
+                "engines": {
+                    "a": {"name": "mock-a", "command": [sys.executable, str(ROOT / "tests/fake_engine.py"), "--fault", fault]},
+                    "b": {"name": "mock-b", "command": [sys.executable, str(ROOT / "tests/fake_engine.py")]}}}
+        path = directory / "config.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return resolve_config(path)
+
+    def play(self, fault="none", limit=25):
+        with tempfile.TemporaryDirectory(prefix="gomoku-test-") as directory:
+            folder = Path(directory)
+            record = run_game(self.config(folder, fault, limit), {"id":"empty", "family":"empty", "moves":[]}, "a", "test", folder)
+            validate_record(record)
+            return record
+
+    def test_normal_game_and_replay(self):
+        record = self.play()
+        self.assertEqual(record["termination"], "normal")
+        self.assertTrue(record["trainable"])
+        broken = copy.deepcopy(record)
+        broken["position_sha256"] = "wrong"
+        with self.assertRaises(ValueError):
+            validate_record(broken)
+        broken = copy.deepcopy(record)
+        broken["moves"][0]["side"] = "white"
+        with self.assertRaises(ValueError):
+            validate_record(broken)
+
+    def test_failures_are_forfeits_not_training_games(self):
+        for fault, reason in (("timeout", "timeout"), ("crash", "crash"), ("illegal", "illegal_move"), ("oversize", "protocol_error")):
+            with self.subTest(fault=fault):
+                record = self.play(fault)
+                self.assertEqual(record["termination"], reason)
+                self.assertEqual(record["result"], "b_win")
+                self.assertFalse(record["trainable"])
+
+    def test_stderr_does_not_block_protocol(self):
+        self.assertEqual(self.play("stderr")["termination"], "normal")
+
+    def test_truncation_is_not_draw(self):
+        record = self.play(limit=3)
+        self.assertEqual(record["result"], "incomplete")
+        self.assertEqual(record["termination"], "move_limit")
+        self.assertFalse(record["trainable"])
+        summary = summarize([record])
+        self.assertEqual(summary["draw"], 0)
+        self.assertIsNone(summary["a_score_rate"])
+
+    def test_referee_exact_five(self):
+        for rules, expected in (("freestyle", "black_win"), ("exact-five", "ongoing")):
+            position = Position(9, rules)
+            for black, white in zip(((4,0),(4,1),(4,2),(4,4),(4,5)), ((0,0),(0,2),(0,4),(0,6),(1,8))):
+                position.play(*black)
+                position.play(*white)
+            self.assertEqual(position.play(4,3), expected)
+
+    def test_opening_reproducibility_and_split(self):
+        first = generate(20, 37)
+        self.assertEqual(first, generate(20, 37))
+        self.assertEqual(len({o["family"] for o in first}), 20)
+        second = generate(20, 37, exclude=[o["family"] for o in first])
+        self.assertTrue({o["family"] for o in first}.isdisjoint(o["family"] for o in second))
+        moves = first[0]["moves"]
+        self.assertEqual(family(moves, 15), family([[14-c, r] for r,c in moves], 15))
+        dev = json.loads((ROOT / "data/openings/dev.json").read_text())["openings"]
+        heldout = json.loads((ROOT / "data/openings/heldout.json").read_text())["openings"]
+        self.assertTrue({family(o["moves"],15) for o in dev}.isdisjoint(family(o["moves"],15) for o in heldout))
+
+
+if __name__ == "__main__":
+    unittest.main()

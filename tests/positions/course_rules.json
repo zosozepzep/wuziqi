@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "rules": "course2025",
+  "description": "Fixed known cases, evaluated under all eight symmetries. Coordinates use letter-number notation.",
+  "cases": [
+    {
+      "id": "course-shape-01",
+      "black": "G8 I8 H7 H9",
+      "white": "",
+      "move": "H8",
+      "foul": "double_three",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-02",
+      "black": "G8 J8 H7 H9",
+      "white": "",
+      "move": "H8",
+      "foul": "double_three",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-03",
+      "black": "F8 G8 I8 H6 H7 H9",
+      "white": "",
+      "move": "H8",
+      "foul": "double_four",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-04",
+      "black": "F8 G8 I8 H7 H9 G7 I9",
+      "white": "",
+      "move": "H8",
+      "foul": "double_three",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-05",
+      "black": "F8 G8 I8",
+      "white": "",
+      "move": "H8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-06",
+      "black": "G8 I8 H7 H9",
+      "white": "H6 H10",
+      "move": "H8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-07",
+      "black": "A8 C8 B7 B9",
+      "white": "",
+      "move": "B8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-08",
+      "black": "D8 F8 H7 H9",
+      "white": "",
+      "move": "H8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-09",
+      "black": "D8 F8 G8 H7 H9",
+      "white": "",
+      "move": "H8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-10",
+      "black": "D8 E8 F8 G8 I8",
+      "white": "",
+      "move": "H8",
+      "foul": "overline",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-11",
+      "black": "D8 E8 F8 G8 H5 H6 H7 H9 H10",
+      "white": "",
+      "move": "H8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-12",
+      "black": "B13 D13 F13 H13",
+      "white": "",
+      "move": "E13",
+      "foul": "double_four",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-13",
+      "black": "C8 D8 F8 I8 J8",
+      "white": "",
+      "move": "G8",
+      "foul": "double_four",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-14",
+      "black": "C4 D4 E4 I4 J4 K4",
+      "white": "",
+      "move": "G4",
+      "foul": "double_four",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-15",
+      "black": "D8 E8 G8 C5 D6 E7 F12 G11",
+      "white": "B4",
+      "move": "H10",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-16",
+      "black": "H9 I9 G8 J8 G7 J7 H6 I6",
+      "white": "",
+      "move": "H8",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-17",
+      "black": "H9 I9 G8 J8 G7 J7 H6 I6 H8",
+      "white": "",
+      "move": "I8",
+      "foul": "double_three",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-18",
+      "black": "H9 I9 G8 J8 G7 J7 H6 I6 H8 I8",
+      "white": "",
+      "move": "I7",
+      "foul": "none",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "course-shape-19",
+      "black": "H9 I9 G8 J8 G7 J7 H6 I6 H8 I8 I7",
+      "white": "",
+      "move": "H7",
+      "foul": "double_four",
+      "source": "Historical course definitions; original fixture mapping in tests/test_course_rules.c"
+    },
+    {
+      "id": "white-overline",
+      "black": "",
+      "white": "D8 E8 F8 G8 I8",
+      "move": "H8",
+      "side": 2,
+      "foul": "none",
+      "result": "white_win"
+    },
+    {
+      "id": "black-five-priority",
+      "black": "D8 E8 F8 G8 H5 H6 H7 H9 H10",
+      "white": "",
+      "move": "H8",
+      "foul": "none",
+      "result": "black_win"
+    }
+  ]
+}

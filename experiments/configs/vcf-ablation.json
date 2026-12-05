@@ -1,0 +1,9 @@
+{
+  "root": "../..", "size": 15, "rules": "freestyle", "seed": 20261108,
+  "openings": "data/openings/dev.json", "pairs": 8,
+  "depth": 12, "time_ms": 100, "nodes": 0, "hard_timeout_ms": 500,
+  "engines": {
+    "a": {"name": "v0.4-vcf-on", "command": ["build/gomoku.exe"]},
+    "b": {"name": "v0.3-feature-set-vcf-off", "command": ["build/gomoku.exe", "--vcf-depth", "0"]}
+  }
+}

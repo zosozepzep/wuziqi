@@ -1,0 +1,15 @@
+/build*/
+*.o
+*.exe
+__pycache__/
+/experiments/results/
+/enemy/.tools/
+/enemy/yixin2017/
+
+# Frozen baseline binaries are evaluation opponents and must be versioned.
+!/baselines/**/*.exe
+# Third-party course repositories kept locally for reference only.
+/reference/UCAS-CProgrammingClass-final-ChessGameWithAI/
+/reference/UCAS_CProgrammingClass_midterm_P2PChessGame/
+# Opponent installer.
+/enemy/
