@@ -132,6 +132,16 @@ static VcfStatus defend(Vct *search, Stone defender, int depth, VcfResult *proof
                     add_answer(position, move, listed, answers, &answer_count);
             }
     }
+    /* Try the most promising defences first: one that holds ends the node. */
+    if (answer_count > 1) {
+        Attack ordered[GOMOKU_MAX_CELLS];
+        for (i = 0; i < answer_count; ++i) {
+            ordered[i].move = answers[i];
+            ordered[i].score = position_move_order(position, answers[i], defender);
+        }
+        qsort(ordered, (size_t)answer_count, sizeof(Attack), attack_order);
+        for (i = 0; i < answer_count; ++i) answers[i] = ordered[i].move;
+    }
     memset(&longest, 0, sizeof(longest));
     for (i = 0; i < answer_count; ++i) {
         PositionUndo undo;
