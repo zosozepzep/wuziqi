@@ -1,0 +1,10 @@
+{
+  "bad_lines": 1,
+  "games": 11436,
+  "rejected_games": {},
+  "duplicates": 8017,
+  "samples": 153237,
+  "black_wins": 8944,
+  "plies": 332804,
+  "validation_samples": 7658
+}
