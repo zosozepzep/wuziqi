@@ -208,6 +208,44 @@ int evaluate_move_order_windows(const Board *board, Move move, Stone side,
     return score;
 }
 
+/* Number of distinct empty cells of a nine-cell line that complete a five of side. */
+static int completion_points(const unsigned char *cells, Stone side)
+{
+    unsigned char completes[9] = {0};
+    int start, i, count = 0;
+    for (start = 0; start <= 4; ++start) {
+        int stones = 0, empty = -1;
+        for (i = start; i < start + 5; ++i) {
+            if (cells[i] == side) ++stones;
+            else if (cells[i] == STONE_EMPTY) empty = i;
+            else { stones = -9; }
+        }
+        if (stones == 4 && empty >= 0) completes[empty] = 1;
+    }
+    for (i = 0; i < 9; ++i) count += completes[i];
+    return count;
+}
+
+int evaluate_creates_open_three(const Board *board, Move move, Stone side)
+{
+    int direction, i;
+    if (!board_contains(board, move) || board_at(board, move) != STONE_EMPTY) return 0;
+    for (direction = 0; direction < 4; ++direction) {
+        unsigned char cells[9];
+        read_span(board, move, direction, cells);
+        cells[4] = (unsigned char)side;
+        for (i = 0; i < 9; ++i) {
+            int open;
+            if (cells[i] != STONE_EMPTY) continue;
+            cells[i] = (unsigned char)side;
+            open = completion_points(cells, side) >= 2;
+            cells[i] = STONE_EMPTY;
+            if (open) return 1;
+        }
+    }
+    return 0;
+}
+
 int evaluate_creates_four(const Board *board, Move move, Stone side)
 {
     int direction;

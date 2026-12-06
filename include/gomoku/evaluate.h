@@ -24,6 +24,10 @@ int evaluate_move_order_windows(const Board *board, Move move, Stone side,
  * holding four of side's stones and one empty point (no opposing stone)?
  * A shape test only: legality and overlines are the caller's concern. */
 int evaluate_creates_four(const Board *board, Move move, Stone side);
+/* Would placing side on the empty point leave, in some direction, a shape
+ * that one more stone of side turns into two different five-completing
+ * points (an open three, including the split form)? A shape test only. */
+int evaluate_creates_open_three(const Board *board, Move move, Stone side);
 /* Black-minus-white contribution of one complete board line. */
 int evaluate_line(const Board *board, int direction, int index,
                   const EvaluationWeights *weights);

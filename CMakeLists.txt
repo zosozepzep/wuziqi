@@ -20,7 +20,7 @@ target_link_libraries(gomoku_rules PUBLIC gomoku_core)
 # The AI depends only on the board and abstract rules, never a concrete ruleset
 # or an input/output adapter.
 add_library(gomoku_ai src/ai/evaluate.c src/ai/search.c src/ai/position.c
-    src/ai/transposition.c src/ai/vcf.c src/ai/nn.c src/ai/nn_weights.c)
+    src/ai/transposition.c src/ai/vcf.c src/ai/vct.c src/ai/nn.c src/ai/nn_weights.c)
 target_link_libraries(gomoku_ai PUBLIC gomoku_core)
 
 add_library(gomoku_adapters
@@ -57,6 +57,11 @@ if(BUILD_TESTING)
     target_link_libraries(gomoku_ordering_tests PRIVATE gomoku_ai gomoku_rules)
     add_test(NAME move_ordering COMMAND gomoku_ordering_tests)
     set_tests_properties(move_ordering PROPERTIES TIMEOUT 60)
+    add_executable(gomoku_vct_tests tests/test_vct.c)
+    target_include_directories(gomoku_vct_tests PRIVATE src/ai)
+    target_link_libraries(gomoku_vct_tests PRIVATE gomoku_ai gomoku_rules)
+    add_test(NAME vct_solver COMMAND gomoku_vct_tests)
+    set_tests_properties(vct_solver PROPERTIES TIMEOUT 60)
     add_executable(gomoku_nn_tests tests/test_nn.c)
     target_include_directories(gomoku_nn_tests PRIVATE src/ai)
     target_link_libraries(gomoku_nn_tests PRIVATE gomoku_ai)
