@@ -20,10 +20,15 @@ from .model import LineNet
 EVAL_SCALE = 200.0  # teacher evaluation -> win probability: sigmoid(eval / 200)
 
 
-def load(path, device):
-    with np.load(path) as data:
-        tensors = {key: torch.from_numpy(data[key]) for key in ("board", "side", "move", "result", "eval", "split")}
-    return {key: value.to(device) for key, value in tensors.items()}
+def load(paths, device):
+    """Concatenate data sets; each keeps its own train/validation split."""
+    keys = ("board", "side", "move", "result", "eval", "split")
+    parts = {key: [] for key in keys}
+    for path in paths:
+        with np.load(path) as data:
+            for key in keys:
+                parts[key].append(data[key])
+    return {key: torch.from_numpy(np.concatenate(value)).to(device) for key, value in parts.items()}
 
 
 def losses(model, data, index, result_weight):
@@ -51,7 +56,7 @@ def validate(model, data, index, result_weight, batch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", required=True)
+    parser.add_argument("--data", required=True, nargs="+")
     parser.add_argument("--out", required=True)
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--quant-epochs", type=int, default=4, help="final epochs trained through the quantizer")
@@ -78,7 +83,8 @@ def main():
     steps = args.epochs * math.ceil(len(train) / args.batch)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=args.lr, total_steps=steps, pct_start=0.05)
     config = dict(vars(args), train_samples=len(train), validation_samples=len(held),
-                  data_sha256=hashlib.sha256(Path(args.data).read_bytes()).hexdigest(),
+                  data_sha256={Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+                               for path in args.data},
                   torch=torch.__version__,
                   gpu=torch.cuda.get_device_name(0) if args.device.startswith("cuda") else "none")
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")

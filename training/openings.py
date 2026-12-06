@@ -44,8 +44,11 @@ def random_openings(count, seed):
     return result
 
 
-def from_records(paths, per_game, seed):
-    """Mid-game positions of normally finished course games (move 6 up to 4 before the end)."""
+def from_records(paths, per_game, seed, white=None, white_per_game=None):
+    """Mid-game positions of normally finished course games (move 6 up to 4 before the end).
+
+    Games in which the engine with key `white` played white give white_per_game
+    positions instead of per_game."""
     rng = random.Random(seed)
     seen, result = set(), []
     for path in sorted(map(str, paths)):
@@ -58,7 +61,8 @@ def from_records(paths, per_game, seed):
                 if not moves or moves[0] != (7, 7) or len(moves) - 4 < 6:
                     continue
                 lengths = range(6, len(moves) - 3)
-                for length in rng.sample(lengths, min(per_game, len(lengths))):
+                wanted = white_per_game if white is not None and game.get("white") == white else per_game
+                for length in rng.sample(lengths, min(wanted, len(lengths))):
                     text = to_rapfi(moves[:length])
                     if text not in seen:
                         seen.add(text)
@@ -73,9 +77,12 @@ def main():
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--records", nargs="*", default=[])
     parser.add_argument("--per-game", type=int, default=3)
+    parser.add_argument("--white", help="engine key whose games as white give --white-per-game positions")
+    parser.add_argument("--white-per-game", type=int)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
-    openings = random_openings(args.random, args.seed) + from_records(args.records, args.per_game, args.seed)
+    openings = random_openings(args.random, args.seed) + from_records(
+        args.records, args.per_game, args.seed, args.white, args.white_per_game)
     openings = list(dict.fromkeys(openings))
     random.Random(args.seed).shuffle(openings)
     Path(args.out).write_text("\n".join(openings) + "\n", encoding="ascii")

@@ -7,6 +7,7 @@ The fixture tests/fixtures/rapfi-selfplay-sample.txt is six real Rapfi games:
 with op.txt holding h8i9h10, h8h9j10g7 and h8g7i7j6i9k8, followed by two bad
 lines added by hand: one cut off mid-line and one with an impossible position.
 """
+import json
 import os
 import sys
 import tempfile
@@ -50,6 +51,31 @@ class Openings(unittest.TestCase):
             for row, col in moves:
                 position.play(row, col)
             self.assertEqual(position.result, "ongoing")
+
+
+class Records(unittest.TestCase):
+    def test_white_games_give_more_starts_and_abnormal_games_none(self):
+        def game(white, termination, shift):
+            moves = [{"row": 7, "col": 7}] + [{"row": (i * 7 + shift) % 15, "col": (i * 3 + shift) % 14}
+                                              for i in range(1, 30)]
+            return {"rules": "course2025", "termination": termination, "moves": moves,
+                    "white": white, "black": "b" if white == "a" else "a"}
+        records = [game("a", "normal", 0), game("b", "normal", 1), game("a", "timeout", 2)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "games.jsonl")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write("".join(json.dumps(record) + "\n" for record in records))
+            starts = openings.from_records([path], 2, 1, white="a", white_per_game=5)
+            self.assertEqual(len(openings.from_records([path], 2, 1)), 4)
+        self.assertEqual(len(starts), 7)
+        full = [openings.to_rapfi([(m["row"], m["col"]) for m in record["moves"]]) for record in records]
+        counts = [0, 0, 0]
+        for text in starts:
+            self.assertTrue(6 <= len(openings.from_rapfi(text)) <= 26)
+            owner = [index for index in range(3) if full[index].startswith(text)]
+            self.assertEqual(len(owner), 1)
+            counts[owner[0]] += 1
+        self.assertEqual(counts, [5, 2, 0])
 
 
 class Parsing(unittest.TestCase):
