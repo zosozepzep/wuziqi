@@ -1,4 +1,4 @@
-# C 语言五子棋引擎 v0.5.3.1
+# C 语言五子棋引擎 v0.7.0
 
 课程对战项目的传统搜索版本：C99、命令行交互，无第三方运行时库依赖。支持人机对战、AI 自我对战、本地文本协议及不同版本间的自动比赛。
 
@@ -104,7 +104,10 @@ baselines/v0.5/       历史课程规则与终端版本快照
 baselines/v0.5.1/     独立裁判与可选课程 VCF 版本快照
 baselines/v0.5.2/     快速威胁查询与 VCF 候选过滤版本快照
 baselines/v0.5.3/     搜索修复、着法生成提速与 2026 规则适配版本快照（评测对手）
-baselines/v0.5.3.1/   同上，课程模式默认深度改为 12（参赛用）
+baselines/v0.5.3.1/   同上，课程模式默认深度改为 12（保底参赛版本）
+baselines/v0.6-gen0/  第 0 代网络（Rapfi 自对弈数据蒸馏）
+baselines/v0.7-gen1/  第 1 代网络（加入本方实战局面）
+baselines/v0.7.0/     课程模式默认使用第 1 代网络（参赛用）
 ```
 
 依赖关系由 CMake 独立库目标约束：
@@ -221,7 +224,7 @@ VCF 只探索连续冲四的强制攻防。它优先检查对手直接反击，�
 | `--keep-fours` | 1 | 0 时成四着法也受 `--candidates` 截断 |
 | `--verify-wins` | 1 | 0 关闭必胜级分数的对手 VCF 复核，并恢复“必败分数提前停止” |
 | `--draw-rule` | white | 仅 course2025。`white` 满盘计白方胜，`draw` 记为和棋 |
-| `--eval` | classic | `nn` 用编译进程序的线型棋型网络做估值和走法排序，见 [v0.6 验证记录](docs/VALIDATION_V06.md) |
+| `--eval` | classic；课程模式 nn | `nn` 用编译进程序的线型棋型网络做估值和走法排序，见 [v0.6](docs/VALIDATION_V06.md) 和 [v0.7](docs/VALIDATION_V07.md) 验证记录 |
 
 `--mode bench` 在三个固定局面上搜索到 `--depth`（默认 8）并输出节点数、耗时和每秒节点数，用于比较不同机器的速度。
 
@@ -259,7 +262,7 @@ search depth=3 nodes=500 elapsed_ms=... score=... stop=nodes
 | `play 8 8` | `OK black 8 8 ongoing` | 为当前轮到的一方落子 |
 | `genmove` | `MOVE white 7 8 ongoing` | AI 为当前方选择并执行落子 |
 | `analyze` | `BEST white 7 8 ongoing` | 分析当前局面但不执行落子 |
-| `info` | `INFO name=gomoku version=0.5.3.1 stats=1 analyze=1 vcf=1` | 查询适配器能力 |
+| `info` | `INFO name=gomoku version=0.7.0 stats=1 analyze=1 vcf=1` | 查询适配器能力 |
 | `stats` | `STATS depth=... nodes=...` | 查询最近一次 genmove/analyze 的统计 |
 | `vcf` | `VCF win nodes=3 length=5 ...` | 单独搜索 VCF，后接若干行列坐标，不执行落子 |
 | `status` | `STATUS black ongoing 2` | 下一方、结果、已有棋子数 |

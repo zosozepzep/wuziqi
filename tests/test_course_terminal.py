@@ -21,6 +21,13 @@ class CourseTerminalTests(unittest.TestCase):
         self.assertNotIn("VCF disabled", enabled.stdout)
         self.assertNotIn("VCF unsupported", enabled.stdout)
 
+    def test_course_mode_plays_with_the_network_by_default(self):
+        self.assertIn("Evaluation: network", run("quit\n").stdout)
+        self.assertIn("Evaluation: classic", run("quit\n", "--eval", "classic").stdout)
+        self.assertNotIn("Evaluation:", run("quit\n", "--mode", "pvp").stdout)
+        version = subprocess.run([EXECUTABLE, "--version"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(version.stdout.strip(), "gomoku 0.7.0")
+
     def test_three_second_profile(self):
         for value in ("0", "2801", "3000", "15000"):
             self.assertEqual(run("quit\n", "--time-ms", value).returncode, 2, value)

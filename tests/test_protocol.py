@@ -52,7 +52,7 @@ class ProtocolTests(unittest.TestCase):
                           "--tt-mb", "0", "--ordering", "0", "--incremental", "0", "--vcf-depth", "0")
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertIn("version=0.5.3.1", lines[0])
+        self.assertIn("version=0.7.0", lines[0])
         self.assertEqual(lines[1], "ERROR no_search")
         self.assertTrue(lines[3].startswith("BEST white "))
         self.assertTrue(lines[4].startswith("STATS "))

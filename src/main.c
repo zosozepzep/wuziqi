@@ -29,7 +29,7 @@ static void usage(FILE *output)
         "  --window-ordering 0|1          (default: 1; 0 = v0.5.2 contiguous-run move ordering)\n"
         "  --keep-fours 0|1               (default: 1; four-making moves ignore --candidates)\n"
         "  --verify-wins 0|1              (default: 1; check winning scores against an opponent VCF)\n"
-        "  --eval classic|nn              (default: classic; nn = embedded line-pattern network)\n"
+        "  --eval classic|nn              (default: classic; course default: nn = embedded line-pattern network)\n"
         "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
         "  --version\n"
@@ -57,6 +57,7 @@ static int number(const char *text, uint64_t maximum, uint64_t *value)
 int main(int argc, char **argv)
 {
     int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0, explicit_depth = 0;
+    int explicit_eval = 0;
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
     const RuleSet *rules = rules_freestyle();
@@ -70,7 +71,7 @@ int main(int argc, char **argv)
         const char *option = argv[i], *value;
         uint64_t parsed;
         if (strcmp(option, "--help") == 0) { usage(stdout); return 0; }
-        if (strcmp(option, "--version") == 0) { puts("gomoku 0.5.3.1"); return 0; }
+        if (strcmp(option, "--version") == 0) { puts("gomoku 0.7.0"); return 0; }
         if (++i == argc) { fprintf(stderr, "Missing value for %s.\n", option); return 2; }
         value = argv[i];
         if (strcmp(option, "--mode") == 0) {
@@ -128,6 +129,7 @@ int main(int argc, char **argv)
         } else if (strcmp(option, "--eval") == 0) {
             if (strcmp(value, "classic") && strcmp(value, "nn")) goto bad;
             limits.use_nn = strcmp(value, "nn") == 0;
+            explicit_eval = 1;
         } else if (strcmp(option, "--vcf-depth") == 0) {
             if (!number(value, AI_MAX_VCF_DEPTH, &parsed)) goto bad;
             limits.vcf_depth = (int)parsed;
@@ -159,6 +161,8 @@ bad:
     if (!strcmp(mode, "course") && !explicit_time) limits.time_limit_ms = 2500;
     /* Course play is always timed: let the clock, not a shallow depth cap, end the search. */
     if (!strcmp(mode, "course") && !explicit_depth) limits.max_depth = AI_MAX_DEPTH;
+    /* The network passed the final gate against the classic evaluation (docs/VALIDATION_V07.md). */
+    if (!strcmp(mode, "course") && !explicit_eval) limits.use_nn = 1;
     if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 2800)) {
         fputs("Course mode requires --time-ms 1..2800 (margin below the 3000 ms forfeit limit).\n", stderr);
         return 2;
