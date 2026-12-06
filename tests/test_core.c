@@ -284,6 +284,54 @@ static GameResult three_in_row(const Board *board, Move move, const void *contex
     return board_is_full(board) ? GAME_DRAW : GAME_ONGOING;
 }
 
+static int legality_calls;
+static int counted_legal(const Board *board, Move move, Stone side, const void *context)
+{
+    const Move *allowed_far = (const Move *)context;
+    (void)side;
+    ++legality_calls;
+    if (board_at(board, move) != STONE_EMPTY) return 0;
+    /* With a context, only that one point is legal: it lies far from every stone. */
+    return !allowed_far || move_equal(move, *allowed_far);
+}
+
+/* Exact "legal and wins" query, so threat detection does not go through the
+ * counted legality callback and the count isolates move generation. */
+static int counted_winning(const Board *board, Move move, Stone side, const void *context)
+{
+    const Move *allowed_far = (const Move *)context;
+    int left = move.col, right = move.col;
+    if (board_at(board, move) != STONE_EMPTY || (allowed_far && !move_equal(move, *allowed_far))) return 0;
+    while (left > 0 && board->cells[move.row][left - 1] == side) --left;
+    while (right + 1 < board->size && board->cells[move.row][right + 1] == side) ++right;
+    return right - left + 1 >= 3;
+}
+
+static void test_legality_is_checked_only_near_stones(void)
+{
+    Board board;
+    Move far = {0, 14};
+    RuleSet rules = {"counted", counted_legal, three_in_row, NULL, 0, 0, 0, 0, counted_winning, 0};
+    SearchLimits limits = ai_default_limits();
+    SearchResult result;
+    limits.max_depth = 2;
+    limits.vcf_depth = 0;
+    limits.use_incremental = 1;
+    board_init(&board, 15);
+    put(&board, 7, 7, STONE_BLACK);
+    put(&board, 9, 9, STONE_WHITE);
+    legality_calls = 0;
+    result = choose(&board, STONE_BLACK, &rules, limits);
+    CHECK(result.nodes > 10);
+    /* At most 49 points lie within two steps of the two stones and the few
+     * added by the search; scanning all 225 per node would far exceed this. */
+    CHECK((uint64_t)legality_calls < result.nodes * 80 + 1000);
+    /* When no nearby point is legal the search still finds the distant one. */
+    rules.context = &far;
+    result = choose(&board, STONE_BLACK, &rules, limits);
+    CHECK(move_equal(result.move, far));
+}
+
 static void test_rule_injection(void)
 {
     Board board;
@@ -333,6 +381,7 @@ int main(void)
     test_tactical_symmetry();
     test_limits();
     test_rule_injection();
+    test_legality_is_checked_only_near_stones();
     test_selfplay();
     puts("PASS: board, rules, lifecycle, tactics, search, symmetry, limits, injected rules, selfplay");
     return 0;

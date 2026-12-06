@@ -94,9 +94,19 @@ static void generate_moves(Search *search, Stone side, MoveList *list)
         if (budget_check(&search->budget)) return;
         for (col = 0; col < position->board.size; ++col) {
             Move move = {row, col};
+            /* The cheap neighbourhood test goes first: legality can be a
+             * recursive forbidden-move check. */
+            if (!position_nearby(position, move)) continue;
             if (!rules_is_legal(position->rules, &position->board, move, side)) continue;
-            if (fallback.row < 0) fallback = move;
-            if (position_nearby(position, move)) list->candidates[list->count++].move = move;
+            list->candidates[list->count++].move = move;
+        }
+    }
+    /* No legal point near the stones: fall back to the first legal point anywhere. */
+    for (row = 0; !list->count && fallback.row < 0 && row < position->board.size; ++row) {
+        if (budget_check(&search->budget)) return;
+        for (col = 0; col < position->board.size; ++col) {
+            Move move = {row, col};
+            if (rules_is_legal(position->rules, &position->board, move, side)) { fallback = move; break; }
         }
     }
     if (!list->count && fallback.row >= 0) list->candidates[list->count++].move = fallback;
