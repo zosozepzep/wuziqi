@@ -11,6 +11,7 @@ our mistake; a hit on the control set is a false alarm.
 import argparse
 import json
 import os
+import random
 import re
 import statistics
 import subprocess
@@ -58,6 +59,8 @@ def locate_game(game, nodes):
 def locate(args):
     with open(args.games, encoding="utf-8") as stream:
         games = [g for g in map(json.loads, stream) if g["result"] == "b_win" and g["termination"] == "normal"]
+    if args.limit:
+        games = random.Random(args.seed).sample(games, min(args.limit, len(games)))
     with ThreadPoolExecutor(8) as pool:
         rows = list(pool.map(lambda game: locate_game(game, args.rapfi_nodes), games))
     data = {"source": args.games, "rapfi_nodes": args.rapfi_nodes, "games": len(games),
@@ -108,6 +111,8 @@ def main():
     parser.add_argument("--locate", action="store_true")
     parser.add_argument("--games", default=str(ROOT / "experiments/results/rapfi-balanced-v07gen1/games.jsonl"))
     parser.add_argument("--rapfi-nodes", type=int, default=200000)
+    parser.add_argument("--limit", type=int, default=0, help="with --locate: use a random sample of this many lost games")
+    parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--probe", default=str(ROOT / "build/gomoku_vct_probe.exe"))
     parser.add_argument("--depths", type=int, nargs="+", default=[6, 8, 10])
     parser.add_argument("--caps", type=int, nargs="+", default=[2000, 10000, 50000])
