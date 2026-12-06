@@ -1,0 +1,31 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "seed": 61212,
+  "openings": "data/openings/course-confirm-v053c.json",
+  "pairs": 200,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "draw_white_wins": true,
+  "engines": {
+    "a": {
+      "name": "v053-fastgen",
+      "command": [
+        "build/gomoku.exe"
+      ]
+    },
+    "b": {
+      "name": "v052-frozen",
+      "command": [
+        "baselines/v0.5.2/gomoku.exe"
+      ]
+    }
+  }
+}
