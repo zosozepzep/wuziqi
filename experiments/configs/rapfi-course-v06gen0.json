@@ -1,0 +1,43 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "seed": 61210,
+  "openings": "data/openings/yixin-confirm-course-v053.json",
+  "pairs": 8,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "engines": {
+    "a": {
+      "name": "v06-gen0-nn",
+      "command": [
+        "build/gomoku.exe",
+        "--eval",
+        "nn"
+      ]
+    },
+    "b": {
+      "name": "Rapfi-250615-avx2",
+      "protocol": "rapfi",
+      "command": [
+        "enemy/rapfi/pbrain-rapfi-windows-avx2.exe"
+      ],
+      "cwd": "enemy/rapfi",
+      "assets": [
+        "config.toml",
+        "mix9svqrenju_bs15_black.bin.lz4",
+        "mix9svqrenju_bs15_white.bin.lz4"
+      ],
+      "options": {
+        "thread_num": 1
+      }
+    }
+  },
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "draw_white_wins": true
+}
