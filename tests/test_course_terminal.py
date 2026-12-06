@@ -29,6 +29,16 @@ class CourseTerminalTests(unittest.TestCase):
         self.assertIn("course default: 2500", default.stdout)
         self.assertIn("3000 ms forfeit", default.stdout)
 
+    def test_course_default_depth_uses_the_time_budget(self):
+        # Without --depth the search must not stop at a shallow fixed depth
+        # and leave most of the per-move budget unused.
+        result = subprocess.run([EXECUTABLE, "--mode", "course", "--time-ms", "2000"], input="H8\nquit\n",
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stop=time", result.stderr)
+        self.assertNotIn("stop=depth", result.stderr)
+        self.assertIn("course default: 12", subprocess.run([EXECUTABLE, "--help"], capture_output=True, text=True).stdout)
+
     def test_max_time_is_reported(self):
         result = run("quit\n", "--human", "white")
         self.assertRegex(result.stdout,

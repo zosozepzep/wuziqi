@@ -18,7 +18,7 @@ static void usage(FILE *output)
         "  --center-first 0|1             (course2025 only; default: 1)\n"
         "  --white-opening any|upper|lower (course2025 only; default: any)\n"
         "  --draw-rule white|draw         (course2025 only; default: white, a full board counts for white)\n"
-        "  --depth 1..12                  (default: 6)\n"
+        "  --depth 1..12                  (default: 6; course default: 12, so the time budget decides)\n"
         "  --time-ms N                    (default: 1000; course default: 2500; 0 disables)\n"
         "  --nodes N                      (default: 0, unlimited)\n"
         "  --candidates 0..361            (default: 16; 0 = all nearby)\n"
@@ -69,7 +69,7 @@ int main(int argc, char **argv)
         const char *option = argv[i], *value;
         uint64_t parsed;
         if (strcmp(option, "--help") == 0) { usage(stdout); return 0; }
-        if (strcmp(option, "--version") == 0) { puts("gomoku 0.5.3"); return 0; }
+        if (strcmp(option, "--version") == 0) { puts("gomoku 0.5.3.1"); return 0; }
         if (++i == argc) { fprintf(stderr, "Missing value for %s.\n", option); return 2; }
         value = argv[i];
         if (strcmp(option, "--mode") == 0) {
@@ -153,6 +153,8 @@ bad:
         return 2;
     }
     if (!strcmp(mode, "course") && !explicit_time) limits.time_limit_ms = 2500;
+    /* Course play is always timed: let the clock, not a shallow depth cap, end the search. */
+    if (!strcmp(mode, "course") && !explicit_depth) limits.max_depth = AI_MAX_DEPTH;
     if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 2800)) {
         fputs("Course mode requires --time-ms 1..2800 (margin below the 3000 ms forfeit limit).\n", stderr);
         return 2;

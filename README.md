@@ -1,4 +1,4 @@
-# C 语言五子棋引擎 v0.5.3
+# C 语言五子棋引擎 v0.5.3.1
 
 课程对战项目的传统搜索版本：C99、命令行交互，无第三方运行时库依赖。支持人机对战、AI 自我对战、本地文本协议及不同版本间的自动比赛。
 
@@ -103,7 +103,8 @@ baselines/v0.4/       已完成 200 局评测的非学习基线快照
 baselines/v0.5/       历史课程规则与终端版本快照
 baselines/v0.5.1/     独立裁判与可选课程 VCF 版本快照
 baselines/v0.5.2/     快速威胁查询与 VCF 候选过滤版本快照
-baselines/v0.5.3/     搜索修复、着法生成提速与 2026 规则适配版本快照
+baselines/v0.5.3/     搜索修复、着法生成提速与 2026 规则适配版本快照（评测对手）
+baselines/v0.5.3.1/   同上，课程模式默认深度改为 12（参赛用）
 ```
 
 依赖关系由 CMake 独立库目标约束：
@@ -206,7 +207,7 @@ VCF 只探索连续冲四的强制攻防。它优先检查对手直接反击，�
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--size` | 15 | 5～19 |
-| `--depth` | 6 | 1～12；不含最多两手强制防守延伸 |
+| `--depth` | 6；课程模式 12 | 1～12；不含最多两手强制防守延伸。课程模式由时间预算决定何时停止 |
 | `--time-ms` | 1000；课程模式 2500 | 每次搜索的毫秒预算，0 关闭。课程模式允许 1～2800，实际用时超过 3000 ms 判负 |
 | `--nodes` | 0 | 所有迭代累计的搜索节点预算，0 关闭 |
 | `--candidates` | 16 | 普通候选点上限，0 保留全部附近候选点 |
@@ -257,7 +258,7 @@ search depth=3 nodes=500 elapsed_ms=... score=... stop=nodes
 | `play 8 8` | `OK black 8 8 ongoing` | 为当前轮到的一方落子 |
 | `genmove` | `MOVE white 7 8 ongoing` | AI 为当前方选择并执行落子 |
 | `analyze` | `BEST white 7 8 ongoing` | 分析当前局面但不执行落子 |
-| `info` | `INFO name=gomoku version=0.5.3 stats=1 analyze=1 vcf=1` | 查询适配器能力 |
+| `info` | `INFO name=gomoku version=0.5.3.1 stats=1 analyze=1 vcf=1` | 查询适配器能力 |
 | `stats` | `STATS depth=... nodes=...` | 查询最近一次 genmove/analyze 的统计 |
 | `vcf` | `VCF win nodes=3 length=5 ...` | 单独搜索 VCF，后接若干行列坐标，不执行落子 |
 | `status` | `STATUS black ongoing 2` | 下一方、结果、已有棋子数 |

@@ -4,7 +4,7 @@
 int terminal_run(Game *game, const SearchLimits *limits, Stone human_side,
                  FILE *input, FILE *output, FILE *diagnostics)
 {
-    fprintf(output, "Gomoku 0.5.3 | %dx%d | %s | X=black O=white\n",
+    fprintf(output, "Gomoku 0.5.3.1 | %dx%d | %s | X=black O=white\n",
             game->board.size, game->board.size, game->rules->name);
     if (human_side != STONE_EMPTY)
         fprintf(output, "You are %s. Enter: row col (1-based), undo, new, help, quit.\n",
