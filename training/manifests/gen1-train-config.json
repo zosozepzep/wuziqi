@@ -1,0 +1,24 @@
+{
+  "data": [
+    "training/data/gen0.npz",
+    "training/data/gen1.npz"
+  ],
+  "out": "training/runs/gen1",
+  "epochs": 30,
+  "quant_epochs": 4,
+  "batch": 1024,
+  "lr": 0.001,
+  "result_weight": 0.5,
+  "hidden": 256,
+  "seed": 1,
+  "limit": 0,
+  "device": "cuda",
+  "train_samples": 853675,
+  "validation_samples": 46608,
+  "data_sha256": {
+    "gen0.npz": "36b5143687eda035145bf558ff27f06b4fb95c90df0a50d7a51b206198db3c15",
+    "gen1.npz": "95e5000052b1b8fd74da49900a9202d686313cfe027d3e87b4a24b6ccb59a100"
+  },
+  "torch": "2.11.0+cu128",
+  "gpu": "NVIDIA GeForce RTX 5070"
+}
