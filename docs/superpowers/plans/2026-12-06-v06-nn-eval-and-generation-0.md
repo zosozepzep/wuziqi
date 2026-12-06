@@ -107,7 +107,7 @@ score  = clamp(out 向零取整除以 8, −1000000, 1000000)
   - `write_npz` 后 `load` 得到的数组与原来逐项相等。
 - [ ] **Step 2:** 运行 `python tests/test_nn_python.py`，预期因模块不存在而失败。
 - [ ] **Step 3:** 实现三个模块。`random_weights(seed)` 用 `np.random.default_rng(seed)`：F 取 [−600, 600]，P 取 [−300, 300]，W 取 [−40, 40]，B1/B2 取 [−2000, 2000]，B3 取 [−500, 500]，并强制 `F[id] `对 canon 相同的行共用（按紧凑编号存储自然满足）。`write_c` 每行最多 16 个数。
-- [ ] **Step 4:** `python -m training.export --random 1 --npz training/weights/random-1.npz --c src/ai/nn_weights` 生成文件；运行测试，预期通过。把 `NN_PATTERNS` 的实际值记到本计划这一行后面。
+- [ ] **Step 4:** `python -m training.export --random 1 --npz training/weights/random-1.npz --c src/ai/nn_weights` 生成文件；运行测试，预期通过。`NN_PATTERNS` 实际为 22143（`F` 表 1.4 MB）。
 - [ ] **Step 5:** 注册 CTest `nn_python`，`.gitignore` 加三项，提交。
 
 ### Task 2: C 推理与逐位一致性
@@ -123,14 +123,15 @@ score  = clamp(out 向零取整除以 8, −1000000, 1000000)
 ```c
 typedef struct {
     int32_t acc[NN_DIM];
-    uint16_t id[GOMOKU_MAX_CELLS][4];   /* 紧凑编号，按 row * size + col 存 */
+    int32_t raw[GOMOKU_MAX_CELLS][4];   /* 原始编号，按 row * GOMOKU_MAX_SIZE + col 存 */
 } NnState;
 
 int  nn_self_check(void);                                  /* 1 = 枚举出的 canon 表与 nn_canon 相同 */
 void nn_init(NnState *state, const Board *board);          /* 从头计算 */
 void nn_update(NnState *state, const Board *board, Move move); /* board 已经落子或已经提子之后调用 */
 int  nn_evaluate(const NnState *state, Stone side);        /* 行棋方视角，已截断到 ±1000000 */
-int  nn_policy(const NnState *state, int size, Move move, Stone side);
+int  nn_output(const NnState *state, Stone side);          /* 缩放前的 out，供测试用 */
+int  nn_policy(const NnState *state, Move move, Stone side);
 ```
 
   `nn_update` 对落子和提子用同一条路径：对四个方向上 move−4 到 move+4 的每个在盘内的点，按当前棋盘重算该方向的编号，累加器减旧加新。紧凑编号表在第一次调用时建立（4^9 项的 `int32_t` 静态数组）。

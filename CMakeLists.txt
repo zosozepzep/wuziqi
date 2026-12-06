@@ -20,7 +20,7 @@ target_link_libraries(gomoku_rules PUBLIC gomoku_core)
 # The AI depends only on the board and abstract rules, never a concrete ruleset
 # or an input/output adapter.
 add_library(gomoku_ai src/ai/evaluate.c src/ai/search.c src/ai/position.c
-    src/ai/transposition.c src/ai/vcf.c)
+    src/ai/transposition.c src/ai/vcf.c src/ai/nn.c src/ai/nn_weights.c)
 target_link_libraries(gomoku_ai PUBLIC gomoku_core)
 
 add_library(gomoku_adapters
@@ -57,6 +57,14 @@ if(BUILD_TESTING)
     target_link_libraries(gomoku_ordering_tests PRIVATE gomoku_ai gomoku_rules)
     add_test(NAME move_ordering COMMAND gomoku_ordering_tests)
     set_tests_properties(move_ordering PROPERTIES TIMEOUT 60)
+    add_executable(gomoku_nn_tests tests/test_nn.c)
+    target_include_directories(gomoku_nn_tests PRIVATE src/ai)
+    target_link_libraries(gomoku_nn_tests PRIVATE gomoku_ai)
+    add_test(NAME nn_inference COMMAND gomoku_nn_tests)
+    set_tests_properties(nn_inference PROPERTIES TIMEOUT 120)
+    add_executable(gomoku_nn_probe tests/nn_probe.c)
+    target_include_directories(gomoku_nn_probe PRIVATE src/ai)
+    target_link_libraries(gomoku_nn_probe PRIVATE gomoku_ai)
     add_executable(gomoku_probe tests/position_probe.c src/platform/clock.c)
     add_executable(gomoku_candidate_probe tests/candidate_probe.c)
     target_include_directories(gomoku_candidate_probe PRIVATE src/ai)
@@ -68,6 +76,9 @@ if(BUILD_TESTING)
         add_test(NAME yixin_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_yixin.py)
         set_tests_properties(yixin_adapter PROPERTIES TIMEOUT 30)
         add_test(NAME rapfi_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rapfi.py)
+        add_test(NAME nn_python COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nn_python.py)
+        add_test(NAME nn_parity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nn_parity.py
+            $<TARGET_FILE:gomoku_nn_probe> ${CMAKE_CURRENT_SOURCE_DIR}/training/weights/random-1.npz)
         set_tests_properties(rapfi_adapter PROPERTIES TIMEOUT 30)
         add_test(NAME threat_search_equivalence COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_threat_search.py $<TARGET_FILE:gomoku_probe>)
