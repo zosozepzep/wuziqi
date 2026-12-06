@@ -67,6 +67,8 @@ if(BUILD_TESTING)
     if(Python3_Interpreter_FOUND)
         add_test(NAME yixin_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_yixin.py)
         set_tests_properties(yixin_adapter PROPERTIES TIMEOUT 30)
+        add_test(NAME rapfi_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rapfi.py)
+        set_tests_properties(rapfi_adapter PROPERTIES TIMEOUT 30)
         add_test(NAME threat_search_equivalence COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_threat_search.py $<TARGET_FILE:gomoku_probe>)
         set_tests_properties(threat_search_equivalence PROPERTIES TIMEOUT 60)

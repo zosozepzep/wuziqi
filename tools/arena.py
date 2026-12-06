@@ -15,6 +15,10 @@ from pathlib import Path
 from engine_process import Engine, EngineError, parse_stats
 from game_record import Position, load_openings, validate_record, normalize_options
 from yixin_engine import YixinEngine
+from rapfi_engine import RapfiEngine
+
+# Engines that are driven through a Python adapter rather than the local text protocol.
+ADAPTERS = {"yixin": YixinEngine, "rapfi": RapfiEngine}
 
 
 def sha256(path):
@@ -38,11 +42,11 @@ def resolve_config(path):
         spec["resolved_command"] = command
         spec["sha256"] = sha256(binary)
         protocol = spec.get("protocol", "local")
-        if protocol not in ("local", "yixin"):
+        if protocol != "local" and protocol not in ADAPTERS:
             raise ValueError(f"unsupported engine protocol: {protocol}")
-        if protocol == "yixin":
-            spec["resolved_options"] = YixinEngine.settings(config, spec.get("options"))
-            spec["adapter_sha256"] = sha256(Path(__file__).with_name("yixin_engine.py"))
+        if protocol in ADAPTERS:
+            spec["resolved_options"] = ADAPTERS[protocol].settings(config, spec.get("options"))
+            spec["adapter_sha256"] = sha256(Path(__file__).with_name(f"{protocol}_engine.py"))
         spec["resolved_cwd"] = str((root / spec.get("cwd", ".")).resolve())
         spec["asset_sha256"] = {name: sha256(Path(spec["resolved_cwd"]) / name)
                                 for name in spec.get("assets", [])}
@@ -54,7 +58,7 @@ def resolve_config(path):
 
 
 def command_for(config, key):
-    if config["engines"][key].get("protocol") == "yixin":
+    if config["engines"][key].get("protocol") in ADAPTERS:
         return config["engines"][key]["resolved_command"]
     command = config["engines"][key]["resolved_command"] + [
         "--mode", "protocol", "--size", str(config["size"]), "--rules", config["rules"],
@@ -107,8 +111,8 @@ def run_game(config, opening, black, game_id, log_directory):
             responsible = key
             spec = config["engines"][key]
             cwd = spec.get("resolved_cwd", config["resolved_root"])
-            if spec.get("protocol") == "yixin":
-                clients[key] = YixinEngine(command_for(config, key), cwd, config, spec.get("options"))
+            if spec.get("protocol") in ADAPTERS:
+                clients[key] = ADAPTERS[spec["protocol"]](command_for(config, key), cwd, config, spec.get("options"))
             else:
                 clients[key] = Engine(command_for(config, key), cwd,
                                       config.get("hard_timeout_ms", config["time_ms"] + 1000))

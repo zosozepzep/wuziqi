@@ -60,23 +60,27 @@ class YixinEngine:
                 return line, (time.perf_counter() - started) * 1000
             if line.startswith(("MESSAGE ", "DEBUG ")):
                 self.logs.append(line)
-                match = re.search(r"DETAIL DEPTH:(\d+)-(\d+) VAL:([+-]?\d+) TIME:(\d+)ms NODE:(\d+)m", line)
-                if match:
-                    depth, selective, score, elapsed, millions = map(int, match.groups())
-                    self.last_stats.update(depth=depth, selective_depth=selective, score=score,
-                                           elapsed_ms=elapsed, nodes_millions=millions)
-                match = re.search(r"Depth: (\d+)-(\d+) \| Time: (\d+)ms \| Node: (\d+)m", line)
-                if match:
-                    depth, selective, elapsed, millions = map(int, match.groups())
-                    self.last_stats.update(depth=depth, selective_depth=selective,
-                                           elapsed_ms=elapsed, nodes_millions=millions)
-                match = re.search(r"Evaluation: ([+-]?\d+)", line)
-                if match:
-                    self.last_stats["score"] = int(match[1])
-                if line.startswith("MESSAGE Bestline: "):
-                    self.last_stats["bestline"] = line.removeprefix("MESSAGE Bestline: ").strip()
+                self.parse_message(line, self.last_stats)
                 continue
             raise EngineError("protocol_error", f"unexpected Yixin response: {line}")
+
+    @staticmethod
+    def parse_message(line, stats):
+        match = re.search(r"DETAIL DEPTH:(\d+)-(\d+) VAL:([+-]?\d+) TIME:(\d+)ms NODE:(\d+)m", line)
+        if match:
+            depth, selective, score, elapsed, millions = map(int, match.groups())
+            stats.update(depth=depth, selective_depth=selective, score=score,
+                                   elapsed_ms=elapsed, nodes_millions=millions)
+        match = re.search(r"Depth: (\d+)-(\d+) \| Time: (\d+)ms \| Node: (\d+)m", line)
+        if match:
+            depth, selective, elapsed, millions = map(int, match.groups())
+            stats.update(depth=depth, selective_depth=selective,
+                                   elapsed_ms=elapsed, nodes_millions=millions)
+        match = re.search(r"Evaluation: ([+-]?\d+)", line)
+        if match:
+            stats["score"] = int(match[1])
+        if line.startswith("MESSAGE Bestline: "):
+            stats["bestline"] = line.removeprefix("MESSAGE Bestline: ").strip()
 
     def detect(self):
         self.identity, _ = self._exchange("ABOUT", lambda s: s.startswith('name="'), 5000)

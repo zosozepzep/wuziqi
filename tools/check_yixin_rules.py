@@ -1,4 +1,6 @@
-"""Spot-check Yixin's black forbidden points against the course referee.
+"""Spot-check an engine's black forbidden points against the course referee.
+
+Works for Yixin and, with --protocol rapfi, for Rapfi (same YX commands).
 
 Uses the engine's public YXBOARD/YXSHOWFORBID commands. Fixture positions are
 balanced with distant stones because Yixin infers the mover's color by counts.
@@ -13,6 +15,7 @@ from check_course_rules import fixture_cases
 from course_referee import CourseReferee
 from generate_openings import generate
 from yixin_engine import YixinEngine
+from rapfi_engine import RapfiEngine
 
 
 def forbidden(engine, board):
@@ -60,9 +63,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--protocol",choices=("yixin","rapfi"),default="yixin")
     args = parser.parse_args()
     binary = args.engine.resolve()
-    engine = YixinEngine([str(binary)],binary.parent,
+    engine = {"yixin":YixinEngine,"rapfi":RapfiEngine}[args.protocol]([str(binary)],binary.parent,
                         {"size":15,"rules":"course2025","time_ms":100,"hard_timeout_ms":2000})
     report = {"engine_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),
               "queries":0,"positions":0,"failures":[]}
