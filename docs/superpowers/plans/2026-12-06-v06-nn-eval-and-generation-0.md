@@ -208,6 +208,7 @@ int  nn_policy(const NnState *state, Move move, Stone side);
 **Interfaces:**
 - Consumes: `patterns.board_ids` 的定义（在 GPU 上重写为张量运算）、`export.write_npz/write_c`、`intref`、任务 4 的 `.npz`。
 - Produces:
+  - 实施时的调整：映射网络隐藏层 256、三层；网络对八种对称天然不变（方向互换、镜像线段共用一项），所以不做对称增强；批大小 1024，30 个 epoch，OneCycle 学习率。
   - `model.LineNet(dim=32, hidden=128)`：`table() -> Tensor[COUNT, 32]`，由一个小网络把每个合法 canon 线段的 one-hot（9×4=36 维）映射成 32 维，正读和倒读的输出取平均，保证对称。`forward(board, side) -> (logit[B], policy_logits[B,225])`，被占点的走法 logit 置为 −inf。`quantize() -> dict`（上节的整数权重）。训练时可开 `fake_quant=True`：前向里对 φ、w、b 做同样的取整和截断，梯度直通。
   - `train.py --data X.npz --out training/runs/gen0 --epochs 20 --batch 4096 --lr 1e-3 --seed 1`：AdamW，余弦退火；损失 = 估值 BCE（目标 `0.5·result + 0.5·sigmoid(eval/200)`，终局分数按 ±29999 代入）+ 走法交叉熵；每个 batch 随机取八种对称之一；最后 4 个 epoch 开 `fake_quant`。每个 epoch 记录训练/验证的两项损失、验证集走法 top-1 命中率、估值符号与 `result` 的一致率，写 `log.jsonl`；保存配置、种子、数据文件的 sha256。
 

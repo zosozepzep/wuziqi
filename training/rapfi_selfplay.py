@@ -44,7 +44,8 @@ def main():
         if not part or not count:
             continue
         book = out / f"openings-{index:02d}.txt"
-        book.write_text("\n".join(part) + "\n", encoding="ascii")
+        # Rapfi reads opening strings in lower case only; its output is upper case.
+        book.write_text("\n".join(part).lower() + "\n", encoding="ascii")
         shard = out / f"shard-{index:02d}.txt"
         if shard.exists():
             sys.exit(f"{shard} exists; choose an empty output directory")
