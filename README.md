@@ -221,6 +221,7 @@ VCF 只探索连续冲四的强制攻防。它优先检查对手直接反击，�
 | `--keep-fours` | 1 | 0 时成四着法也受 `--candidates` 截断 |
 | `--verify-wins` | 1 | 0 关闭必胜级分数的对手 VCF 复核，并恢复“必败分数提前停止” |
 | `--draw-rule` | white | 仅 course2025。`white` 满盘计白方胜，`draw` 记为和棋 |
+| `--eval` | classic | `nn` 用编译进程序的线型棋型网络做估值和走法排序，见 [v0.6 验证记录](docs/VALIDATION_V06.md) |
 
 `--mode bench` 在三个固定局面上搜索到 `--depth`（默认 8）并输出节点数、耗时和每秒节点数，用于比较不同机器的速度。
 
