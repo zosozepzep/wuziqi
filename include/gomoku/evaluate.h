@@ -28,6 +28,10 @@ int evaluate_creates_four(const Board *board, Move move, Stone side);
  * that one more stone of side turns into two different five-completing
  * points (an open three, including the split form)? A shape test only. */
 int evaluate_creates_open_three(const Board *board, Move move, Stone side);
+/* Number of five-completing points the stone would create, counted per
+ * direction (at most two each). Two or more means an open four or a double
+ * four by shape; legality is the caller's concern. */
+int evaluate_four_points(const Board *board, Move move, Stone side);
 /* Black-minus-white contribution of one complete board line. */
 int evaluate_line(const Board *board, int direction, int index,
                   const EvaluationWeights *weights);

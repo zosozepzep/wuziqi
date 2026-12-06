@@ -67,9 +67,10 @@ def locate(args):
     print(f"{len(games)} lost games: {len(data['forced'])} forced positions, {len(data['balanced'])} balanced")
 
 
-def probe(executable, positions, depth, cap):
+def probe(executable, positions, depth, cap, nn=0):
     text = "".join(f"{len(moves)} " + " ".join(f"{r} {c}" for r, c in moves) + "\n" for moves in positions)
-    done = subprocess.run([executable, str(depth), str(cap)], input=text, capture_output=True, text=True, timeout=3600)
+    done = subprocess.run([executable, str(depth), str(cap), str(nn)], input=text, capture_output=True, text=True,
+                          timeout=3600)
     rows = [line.split() for line in done.stdout.splitlines()]
     if done.returncode or len(rows) != len(positions):
         raise RuntimeError(f"probe failed: {done.returncode} {done.stderr[:200]}")
@@ -84,8 +85,8 @@ def measure(args):
     report = []
     for depth in args.depths:
         for cap in args.caps:
-            hits = probe(args.probe, forced, depth, cap)
-            alarms = probe(args.probe, balanced, depth, cap)
+            hits = probe(args.probe, forced, depth, cap, args.nn)
+            alarms = probe(args.probe, balanced, depth, cap, args.nn)
             won = [row for row in hits if row[0] == "win"]
             row = {"depth": depth, "node_cap": cap,
                    "found": len(won), "found_rate": round(len(won) / len(forced), 3),
@@ -110,6 +111,7 @@ def main():
     parser.add_argument("--probe", default=str(ROOT / "build/gomoku_vct_probe.exe"))
     parser.add_argument("--depths", type=int, nargs="+", default=[6, 8, 10])
     parser.add_argument("--caps", type=int, nargs="+", default=[2000, 10000, 50000])
+    parser.add_argument("--nn", type=int, default=0, help="1 = order moves with the network")
     parser.add_argument("--output")
     args = parser.parse_args()
     locate(args) if args.locate else measure(args)

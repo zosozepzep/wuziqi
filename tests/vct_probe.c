@@ -19,7 +19,7 @@ int main(int argc, char **argv)
     EvaluationWeights weights = evaluation_default_weights();
     int depth, count;
     uint64_t cap;
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2; /* optional third argument: 1 = order moves with the network */
     depth = atoi(argv[1]);
     cap = strtoull(argv[2], NULL, 10);
     while (scanf("%d", &count) == 1) {
@@ -43,6 +43,7 @@ int main(int argc, char **argv)
         budget.stats = &stats;
         position_init(&position, &board, &rules, &weights, 1, 1, &stats);
         position.window_ordering = 1;
+        if (argc == 4 && atoi(argv[3])) position_enable_nn(&position);
         started = platform_now_ms(NULL);
         vct_search(&position, count % 2 ? STONE_WHITE : STONE_BLACK, &budget, depth, cap, 0, &proof);
         printf("%s %" PRIu64 " %d %" PRIu64 "\n", vcf_status_name(proof.status), proof.nodes, proof.length,

@@ -246,6 +246,18 @@ int evaluate_creates_open_three(const Board *board, Move move, Stone side)
     return 0;
 }
 
+int evaluate_four_points(const Board *board, Move move, Stone side)
+{
+    int direction, total = 0;
+    if (!board_contains(board, move) || board_at(board, move) != STONE_EMPTY) return 0;
+    for (direction = 0; direction < 4; ++direction) {
+        unsigned char cells[9];
+        read_span(board, move, direction, cells);
+        total += span_shape(cells, side).four_points;
+    }
+    return total;
+}
+
 int evaluate_creates_four(const Board *board, Move move, Stone side)
 {
     int direction;

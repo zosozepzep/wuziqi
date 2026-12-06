@@ -12,11 +12,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define VCT_TABLE_BITS 17
+
 typedef struct { Move move; int score; } Attack;
+/* An attack node that was searched to `depth` attacker moves without a win. */
+typedef struct { uint64_t key; int depth; } Failure;
 typedef struct {
     SearchPosition *position;
     SearchBudget *budget;
     uint64_t nodes, node_cap, started, time_cap;
+    Failure *failures; /* NULL when the allocation failed: the search still works. */
 } Vct;
 
 static VcfStatus attack(Vct *search, Stone side, int depth, VcfResult *proof);
@@ -57,7 +62,8 @@ static int open_four_moves(Vct *search, Stone side, unsigned char *listed, Move 
             Move move = {row, col};
             PositionUndo undo;
             int made;
-            if (!evaluate_creates_four(&position->board, move, side) ||
+            /* Shape first: only a move with two completion points can make two winning points. */
+            if (evaluate_four_points(&position->board, move, side) < 2 ||
                 !rules_is_legal(position->rules, &position->board, move, side)) continue;
             position_make(position, move, side, &undo);
             made = position_wins(position, side, wins);
@@ -153,6 +159,8 @@ static VcfStatus attack(Vct *search, Stone side, int depth, VcfResult *proof)
     Stone other = stone_other(side);
     Move wins[GOMOKU_MAX_CELLS];
     Attack attacks[GOMOKU_MAX_CELLS];
+    Failure *failure;
+    uint64_t key;
     int enemy_count, count = 0, row, col, i, unknown = 0;
     if (stopped(search) || !budget_enter(search->budget)) return VCF_UNKNOWN;
     ++search->nodes;
@@ -162,6 +170,11 @@ static VcfStatus attack(Vct *search, Stone side, int depth, VcfResult *proof)
         return VCF_WIN;
     }
     if (depth <= 0) return VCF_NOT_FOUND;
+    /* Stones are only ever added, so a position never repeats along a line
+     * and a failure found earlier holds wherever the position recurs. */
+    key = position_key(position, side) | 1u;
+    failure = search->failures ? &search->failures[(key >> 8) & ((1u << VCT_TABLE_BITS) - 1)] : NULL;
+    if (failure && failure->key == key && failure->depth >= depth) return VCF_NOT_FOUND;
     enemy_count = position_wins(position, other, wins);
     if (enemy_count > 1) return VCF_NOT_FOUND;
     for (row = 0; row < position->board.size; ++row)
@@ -173,8 +186,10 @@ static VcfStatus attack(Vct *search, Stone side, int depth, VcfResult *proof)
                 if (!move_equal(move, wins[0])) continue;
                 four = 1;
             } else {
+                if (board_at(&position->board, move) != STONE_EMPTY || !position_nearby(position, move)) continue;
                 four = evaluate_creates_four(&position->board, move, side);
-                if (!four && !evaluate_creates_open_three(&position->board, move, side)) continue;
+                /* With one attacker move left only a four can still win. */
+                if (!four && (depth < 2 || !evaluate_creates_open_three(&position->board, move, side))) continue;
             }
             if (!rules_is_legal(position->rules, &position->board, move, side)) continue;
             attacks[count].move = move;
@@ -188,7 +203,8 @@ static VcfStatus attack(Vct *search, Stone side, int depth, VcfResult *proof)
         if (stopped(search)) return VCF_UNKNOWN;
         memset(&child, 0, sizeof(child));
         position_make(position, attacks[i].move, side, &undo);
-        status = defend(search, other, depth, &child);
+        /* Answering the defender's four is not a free attacking move, so it does not use up depth. */
+        status = defend(search, other, enemy_count ? depth + 1 : depth, &child);
         position_unmake(position, &undo);
         if (status == VCF_WIN) {
             prepend(proof, attacks[i].move, &child);
@@ -196,13 +212,19 @@ static VcfStatus attack(Vct *search, Stone side, int depth, VcfResult *proof)
         }
         if (status == VCF_UNKNOWN) unknown = 1;
     }
-    return unknown ? VCF_UNKNOWN : VCF_NOT_FOUND;
+    if (unknown) return VCF_UNKNOWN;
+    if (failure && (failure->key != key || failure->depth < depth)) {
+        failure->key = key;
+        failure->depth = depth;
+    }
+    return VCF_NOT_FOUND;
 }
 
 void vct_search(SearchPosition *position, Stone side, SearchBudget *budget,
                 int depth, uint64_t node_cap, uint64_t time_cap_ms, VcfResult *result)
 {
     Vct search;
+    int level;
     memset(result, 0, sizeof(*result));
     if (!depth || !node_cap) { result->status = VCF_DISABLED; return; }
     if (!(position->rules->capabilities & (RULES_LOCAL_LINES | RULES_STABLE_WIN_POINTS))) {
@@ -215,7 +237,13 @@ void vct_search(SearchPosition *position, Stone side, SearchBudget *budget,
     search.node_cap = node_cap;
     search.time_cap = time_cap_ms;
     if (budget->limits->now_ms) search.started = budget->limits->now_ms(budget->limits->clock_context);
-    result->status = attack(&search, side, depth, result);
+    search.failures = (Failure *)calloc((size_t)1 << VCT_TABLE_BITS, sizeof(Failure));
+    /* Short wins first: a deep search spends its whole budget before it gets to them. */
+    for (level = 1; level <= depth; ++level) {
+        result->status = attack(&search, side, level, result);
+        if (result->status != VCF_NOT_FOUND) break;
+    }
+    free(search.failures);
     result->nodes = search.nodes;
     if (result->status != VCF_WIN) result->length = 0;
 }
