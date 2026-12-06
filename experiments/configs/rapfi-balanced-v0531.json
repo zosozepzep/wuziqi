@@ -1,0 +1,41 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "seed": 61501,
+  "openings": "data/openings/course-balanced-v07.json",
+  "pairs": 50,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "engines": {
+    "a": {
+      "name": "v0531",
+      "command": [
+        "baselines/v0.5.3.1/gomoku.exe"
+      ]
+    },
+    "b": {
+      "name": "Rapfi-250615-avx2",
+      "protocol": "rapfi",
+      "command": [
+        "enemy/rapfi/pbrain-rapfi-windows-avx2.exe"
+      ],
+      "cwd": "enemy/rapfi",
+      "assets": [
+        "config.toml",
+        "mix9svqrenju_bs15_black.bin.lz4",
+        "mix9svqrenju_bs15_white.bin.lz4"
+      ],
+      "options": {
+        "thread_num": 1
+      }
+    }
+  },
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "draw_white_wins": true
+}

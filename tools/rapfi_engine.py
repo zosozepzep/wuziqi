@@ -32,7 +32,9 @@ class RapfiEngine(YixinEngine):
 
     @staticmethod
     def parse_message(line, stats):
-        match = re.search(r"Speed \S+ \| Depth (\d+)-(\d+) \| Eval (\S+) \| Node (\d+) \| Time (\d+)ms", line)
+        # Counts of a thousand and more are abbreviated: "Node 23K", "Node 1.5M".
+        match = re.search(r"Speed \S+ \| Depth (\d+)-(\d+) \| Eval (\S+) \| Node ([\d.]+)([KMG]?) \| Time (\d+)ms", line)
         if match:
+            nodes = round(float(match[4]) * {"": 1, "K": 1e3, "M": 1e6, "G": 1e9}[match[5]])
             stats.update(depth=int(match[1]), selective_depth=int(match[2]), score=match[3],
-                         nodes=int(match[4]), elapsed_ms=int(match[5]))
+                         nodes=nodes, elapsed_ms=int(match[6]))

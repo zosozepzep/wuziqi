@@ -1,0 +1,1203 @@
+{
+  "schema_version": 1,
+  "size": 15,
+  "rules": "course2025",
+  "split": "heldout",
+  "seed": 61501,
+  "openings": [
+    {
+      "id": "balanced61501-000",
+      "family": "b4626f5ed5a583c7500d",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          10,
+          9
+        ],
+        [
+          4,
+          7
+        ],
+        [
+          4,
+          5
+        ]
+      ],
+      "black_evaluation": 55
+    },
+    {
+      "id": "balanced61501-001",
+      "family": "603e73b5ffc40f617be3",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          7
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "black_evaluation": 60
+    },
+    {
+      "id": "balanced61501-002",
+      "family": "f8e52a0097c9aa38580c",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          6
+        ],
+        [
+          10,
+          8
+        ]
+      ],
+      "black_evaluation": 32
+    },
+    {
+      "id": "balanced61501-003",
+      "family": "5232917ced004f235d5f",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          8,
+          4
+        ],
+        [
+          6,
+          10
+        ],
+        [
+          10,
+          6
+        ]
+      ],
+      "black_evaluation": -56
+    },
+    {
+      "id": "balanced61501-004",
+      "family": "04e3eb69ddf9b8f94642",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          7,
+          5
+        ],
+        [
+          8,
+          5
+        ],
+        [
+          10,
+          9
+        ],
+        [
+          4,
+          10
+        ]
+      ],
+      "black_evaluation": 24
+    },
+    {
+      "id": "balanced61501-005",
+      "family": "ac9957b41a90ffb7b86f",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          9,
+          10
+        ]
+      ],
+      "black_evaluation": 36
+    },
+    {
+      "id": "balanced61501-006",
+      "family": "e6978b374f32993ad921",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          10,
+          6
+        ],
+        [
+          9,
+          4
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          4,
+          8
+        ]
+      ],
+      "black_evaluation": -15
+    },
+    {
+      "id": "balanced61501-007",
+      "family": "5629d0acf40dd7ae6a7a",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          10,
+          5
+        ],
+        [
+          9,
+          5
+        ]
+      ],
+      "black_evaluation": -12
+    },
+    {
+      "id": "balanced61501-008",
+      "family": "00d68c83751301267653",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          9
+        ],
+        [
+          10,
+          9
+        ]
+      ],
+      "black_evaluation": 28
+    },
+    {
+      "id": "balanced61501-009",
+      "family": "dc53fd78c11f30dd035a",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          4
+        ],
+        [
+          10,
+          5
+        ],
+        [
+          5,
+          7
+        ],
+        [
+          7,
+          9
+        ]
+      ],
+      "black_evaluation": -18
+    },
+    {
+      "id": "balanced61501-010",
+      "family": "b831511888d7d9767389",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          7,
+          4
+        ]
+      ],
+      "black_evaluation": -1
+    },
+    {
+      "id": "balanced61501-011",
+      "family": "d811faaf654ef6e4d64e",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          8
+        ],
+        [
+          4,
+          10
+        ],
+        [
+          5,
+          4
+        ],
+        [
+          9,
+          5
+        ]
+      ],
+      "black_evaluation": -51
+    },
+    {
+      "id": "balanced61501-012",
+      "family": "9e057ed1c2d2f6389a45",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          7
+        ],
+        [
+          10,
+          4
+        ]
+      ],
+      "black_evaluation": -34
+    },
+    {
+      "id": "balanced61501-013",
+      "family": "eb006a4d388f90a018ec",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          7,
+          6
+        ],
+        [
+          9,
+          5
+        ],
+        [
+          5,
+          4
+        ],
+        [
+          6,
+          9
+        ]
+      ],
+      "black_evaluation": -52
+    },
+    {
+      "id": "balanced61501-014",
+      "family": "084b1299e83e65e0f6d3",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          4
+        ],
+        [
+          10,
+          5
+        ]
+      ],
+      "black_evaluation": 36
+    },
+    {
+      "id": "balanced61501-015",
+      "family": "ff12fe71b02d1060ae70",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          10
+        ],
+        [
+          4,
+          8
+        ]
+      ],
+      "black_evaluation": 38
+    },
+    {
+      "id": "balanced61501-016",
+      "family": "3e15f87118408d0808aa",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          6
+        ],
+        [
+          10,
+          8
+        ],
+        [
+          9,
+          5
+        ],
+        [
+          6,
+          10
+        ],
+        [
+          7,
+          6
+        ]
+      ],
+      "black_evaluation": 33
+    },
+    {
+      "id": "balanced61501-017",
+      "family": "bc53bac4600f25c59905",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          4
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          10,
+          6
+        ],
+        [
+          5,
+          10
+        ]
+      ],
+      "black_evaluation": -39
+    },
+    {
+      "id": "balanced61501-018",
+      "family": "ae996e2d8119c8477104",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          10,
+          5
+        ],
+        [
+          4,
+          7
+        ],
+        [
+          6,
+          5
+        ]
+      ],
+      "black_evaluation": 39
+    },
+    {
+      "id": "balanced61501-019",
+      "family": "050834297fd27d2933a9",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          7
+        ],
+        [
+          10,
+          9
+        ],
+        [
+          9,
+          5
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          6,
+          7
+        ]
+      ],
+      "black_evaluation": 5
+    },
+    {
+      "id": "balanced61501-020",
+      "family": "694dace890a6194386a1",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          10,
+          9
+        ]
+      ],
+      "black_evaluation": 19
+    },
+    {
+      "id": "balanced61501-021",
+      "family": "eba465e414497d5df9ec",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          6,
+          5
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          7,
+          5
+        ]
+      ],
+      "black_evaluation": -58
+    },
+    {
+      "id": "balanced61501-022",
+      "family": "9d68537c1c87bc9aab6d",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          10
+        ],
+        [
+          6,
+          10
+        ],
+        [
+          7,
+          5
+        ]
+      ],
+      "black_evaluation": -7
+    },
+    {
+      "id": "balanced61501-023",
+      "family": "1bdd50df8d9bf8e2f75c",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          9,
+          10
+        ]
+      ],
+      "black_evaluation": 54
+    },
+    {
+      "id": "balanced61501-024",
+      "family": "043ffe6b243dee523515",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          5,
+          10
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          6,
+          9
+        ]
+      ],
+      "black_evaluation": 30
+    },
+    {
+      "id": "balanced61501-025",
+      "family": "d6157c217030dfa39981",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          10,
+          5
+        ]
+      ],
+      "black_evaluation": -56
+    },
+    {
+      "id": "balanced61501-026",
+      "family": "326fad69e63212526066",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          6,
+          4
+        ]
+      ],
+      "black_evaluation": 58
+    },
+    {
+      "id": "balanced61501-027",
+      "family": "c8bb04c4bac1b6dff681",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          10,
+          5
+        ]
+      ],
+      "black_evaluation": -12
+    },
+    {
+      "id": "balanced61501-028",
+      "family": "2097b0a8b42a7f4dd21f",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          8
+        ],
+        [
+          10,
+          7
+        ]
+      ],
+      "black_evaluation": 2
+    },
+    {
+      "id": "balanced61501-029",
+      "family": "d99dc579f78c5829c848",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          4
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          7,
+          6
+        ]
+      ],
+      "black_evaluation": 32
+    },
+    {
+      "id": "balanced61501-030",
+      "family": "6493be85f9693bc027e7",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          10,
+          5
+        ],
+        [
+          10,
+          7
+        ]
+      ],
+      "black_evaluation": 58
+    },
+    {
+      "id": "balanced61501-031",
+      "family": "81501e1887e4cca9195e",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          9
+        ],
+        [
+          4,
+          7
+        ]
+      ],
+      "black_evaluation": -12
+    },
+    {
+      "id": "balanced61501-032",
+      "family": "7106329d159e5d6471f8",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          9,
+          9
+        ]
+      ],
+      "black_evaluation": 23
+    },
+    {
+      "id": "balanced61501-033",
+      "family": "b4db6e97c818aef1009e",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          4
+        ],
+        [
+          9,
+          4
+        ],
+        [
+          9,
+          8
+        ],
+        [
+          10,
+          10
+        ]
+      ],
+      "black_evaluation": -59
+    },
+    {
+      "id": "balanced61501-034",
+      "family": "10555967265dadd8a0ab",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          4,
+          5
+        ]
+      ],
+      "black_evaluation": -18
+    },
+    {
+      "id": "balanced61501-035",
+      "family": "94f69f48400ff53aa04a",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          5
+        ],
+        [
+          7,
+          10
+        ]
+      ],
+      "black_evaluation": -56
+    },
+    {
+      "id": "balanced61501-036",
+      "family": "c95e9ed8bd82a61d2386",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          4,
+          7
+        ]
+      ],
+      "black_evaluation": -30
+    },
+    {
+      "id": "balanced61501-037",
+      "family": "0c840e4d27dceae68519",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          5,
+          10
+        ],
+        [
+          4,
+          9
+        ]
+      ],
+      "black_evaluation": -28
+    },
+    {
+      "id": "balanced61501-038",
+      "family": "bb3ee1e8c75073fd4b5b",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          5
+        ],
+        [
+          10,
+          5
+        ]
+      ],
+      "black_evaluation": -18
+    },
+    {
+      "id": "balanced61501-039",
+      "family": "a97929bd20533d12fe72",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          6
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          6,
+          5
+        ],
+        [
+          8,
+          10
+        ],
+        [
+          7,
+          8
+        ]
+      ],
+      "black_evaluation": 8
+    },
+    {
+      "id": "balanced61501-040",
+      "family": "e91c3a4183f47238a50a",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          9,
+          5
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          9,
+          9
+        ]
+      ],
+      "black_evaluation": 3
+    },
+    {
+      "id": "balanced61501-041",
+      "family": "a391e47eed64f1887512",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          9,
+          4
+        ]
+      ],
+      "black_evaluation": 47
+    },
+    {
+      "id": "balanced61501-042",
+      "family": "d73588c6e6ce126bfdd3",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          7,
+          8
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          6
+        ],
+        [
+          10,
+          6
+        ]
+      ],
+      "black_evaluation": -3
+    },
+    {
+      "id": "balanced61501-043",
+      "family": "9a68f2eda8094a666266",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          9,
+          4
+        ],
+        [
+          8,
+          9
+        ]
+      ],
+      "black_evaluation": -24
+    },
+    {
+      "id": "balanced61501-044",
+      "family": "a3d69c83a28f54ca4d6f",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          5
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          6,
+          9
+        ],
+        [
+          5,
+          9
+        ]
+      ],
+      "black_evaluation": -8
+    },
+    {
+      "id": "balanced61501-045",
+      "family": "e04e7854e97f9bf63b87",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          9,
+          7
+        ],
+        [
+          7,
+          8
+        ],
+        [
+          8,
+          9
+        ],
+        [
+          5,
+          4
+        ],
+        [
+          7,
+          5
+        ]
+      ],
+      "black_evaluation": 52
+    },
+    {
+      "id": "balanced61501-046",
+      "family": "65e23a5a7c77f8f75bcd",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          7,
+          5
+        ],
+        [
+          6,
+          4
+        ],
+        [
+          5,
+          7
+        ],
+        [
+          8,
+          7
+        ]
+      ],
+      "black_evaluation": 51
+    },
+    {
+      "id": "balanced61501-047",
+      "family": "713b0b26e492e203d09b",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          7
+        ],
+        [
+          6,
+          4
+        ]
+      ],
+      "black_evaluation": 35
+    },
+    {
+      "id": "balanced61501-048",
+      "family": "0b42f826f5588e581a26",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          7,
+          6
+        ],
+        [
+          9,
+          8
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          5,
+          5
+        ]
+      ],
+      "black_evaluation": -8
+    },
+    {
+      "id": "balanced61501-049",
+      "family": "74e5048aa02ea7613b05",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          8,
+          10
+        ],
+        [
+          4,
+          7
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          8,
+          4
+        ],
+        [
+          5,
+          7
+        ]
+      ],
+      "black_evaluation": -38
+    }
+  ],
+  "rules_version": 1,
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "selection": {
+    "engine": "pbrain-rapfi-windows-avx2.exe",
+    "nodes": 300000,
+    "window": 60,
+    "candidates_tried": 704,
+    "engine_failures": 0
+  }
+}
