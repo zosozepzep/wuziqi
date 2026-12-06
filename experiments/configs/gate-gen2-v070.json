@@ -1,0 +1,35 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "seed": 61901,
+  "openings": "data/openings/course-gate-gen2.json",
+  "pairs": 50,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "draw_white_wins": true,
+  "engines": {
+    "a": {
+      "name": "v08-gen2-nn",
+      "command": [
+        "baselines/v0.8-gen2/gomoku.exe",
+        "--eval",
+        "nn"
+      ]
+    },
+    "b": {
+      "name": "v070-frozen",
+      "command": [
+        "baselines/v0.7.0/gomoku.exe",
+        "--eval",
+        "nn"
+      ]
+    }
+  }
+}
