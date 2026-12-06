@@ -25,7 +25,8 @@ int terminal_run(Game *game, const SearchLimits *limits, Stone human_side,
                 continue;
             }
             if (status != AI_OK || game_play(game, result.move) != PLAY_OK) {
-                fprintf(diagnostics, "Engine could not provide a legal move (status=%d).\n", status);
+                /* An error, not a statistic: it is shown even when statistics are off. */
+                fprintf(diagnostics ? diagnostics : stderr, "Engine could not provide a legal move (status=%d).\n", status);
                 return 1;
             }
             fprintf(output, "AI %s: %d %d\n", stone_name(side), result.move.row + 1, result.move.col + 1);

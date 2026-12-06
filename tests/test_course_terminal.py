@@ -39,12 +39,25 @@ class CourseTerminalTests(unittest.TestCase):
     def test_course_default_depth_uses_the_time_budget(self):
         # Without --depth the search must not stop at a shallow fixed depth
         # and leave most of the per-move budget unused.
-        result = subprocess.run([EXECUTABLE, "--mode", "course", "--time-ms", "2000"], input="H8\nquit\n",
+        result = subprocess.run([EXECUTABLE, "--mode", "course", "--time-ms", "2000", "--stats", "1"], input="H8\nquit\n",
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("stop=time", result.stderr)
         self.assertNotIn("stop=depth", result.stderr)
         self.assertIn("course default: 12", subprocess.run([EXECUTABLE, "--help"], capture_output=True, text=True).stdout)
+
+    def test_search_statistics_are_hidden_unless_asked_for(self):
+        # Moves are relayed by hand at the tournament: the screen shows the move and the time, nothing else.
+        quiet = run("H8\nquit\n")
+        self.assertEqual(quiet.returncode, 0, quiet.stderr)
+        self.assertEqual(quiet.stderr, "")
+        self.assertRegex(quiet.stdout, r"AI white: [A-O]\d+\nThinking: ")
+        self.assertIn("search depth=", run("H8\nquit\n", "--stats", "1").stderr)
+        self.assertEqual(run("H8\nquit\n", "--stats", "0").stderr, "")
+        self.assertEqual(run("quit\n", "--stats", "2").returncode, 2)
+        # Other modes keep printing them by default.
+        self.assertIn("search depth=", run("play 8 8\ngenmove\nquit\n", "--mode", "protocol").stderr)
+        self.assertEqual(run("play 8 8\ngenmove\nquit\n", "--mode", "protocol", "--stats", "0").stderr, "")
 
     def test_max_time_is_reported(self):
         result = run("quit\n", "--human", "white")

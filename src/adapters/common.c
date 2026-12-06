@@ -61,6 +61,7 @@ void print_search_stats(const SearchResult *result, FILE *output)
 
 void print_stats_line(const SearchResult *result, FILE *output, const char *prefix)
 {
+    if (!output) return; /* statistics switched off */
     fprintf(output, "%s depth=%d nodes=%" PRIu64 " elapsed_ms=%" PRIu64
                     " score=%d stop=%s tt_probes=%" PRIu64 " tt_hits=%" PRIu64
                     " tt_cutoffs=%" PRIu64 " cutoffs=%" PRIu64 " threat_checks=%" PRIu64

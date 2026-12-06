@@ -32,6 +32,7 @@ static void usage(FILE *output)
         "  --eval classic|nn              (default: classic; course default: nn = embedded line-pattern network)\n"
         "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
+        "  --stats 0|1                    (default: 1; course default: 0 = no per-move search statistics on stderr)\n"
         "  --vct-depth 0..12              (default: 0; forcing search with fours and open threes at the root)\n"
         "  --vct-nodes N                  (default: 10000; node cap of each forcing search)\n"
         "  --version\n"
@@ -60,6 +61,7 @@ int main(int argc, char **argv)
 {
     int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0, explicit_depth = 0;
     int explicit_eval = 0;
+    int show_stats = 1, explicit_stats = 0;
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
     const RuleSet *rules = rules_freestyle();
@@ -132,6 +134,10 @@ int main(int argc, char **argv)
             if (strcmp(value, "classic") && strcmp(value, "nn")) goto bad;
             limits.use_nn = strcmp(value, "nn") == 0;
             explicit_eval = 1;
+        } else if (strcmp(option, "--stats") == 0) {
+            if (!number(value, 1, &parsed)) goto bad;
+            show_stats = (int)parsed;
+            explicit_stats = 1;
         } else if (strcmp(option, "--vct-depth") == 0) {
             if (!number(value, AI_MAX_VCF_DEPTH, &parsed)) goto bad;
             limits.vct_depth = (int)parsed;
@@ -171,6 +177,8 @@ bad:
     if (!strcmp(mode, "course") && !explicit_depth) limits.max_depth = AI_MAX_DEPTH;
     /* The network passed the final gate against the classic evaluation (docs/VALIDATION_V07.md). */
     if (!strcmp(mode, "course") && !explicit_eval) limits.use_nn = 1;
+    /* At the board the operator reads the move off the screen; search statistics only get in the way. */
+    if (!strcmp(mode, "course") && !explicit_stats) show_stats = 0;
     if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 2800)) {
         fputs("Course mode requires --time-ms 1..2800 (margin below the 3000 ms forfeit limit).\n", stderr);
         return 2;
@@ -187,10 +195,11 @@ bad:
         if (rules == &course_rules) fprintf(stdout, "Opening: center-first=%d, white-first=%s.\n",
             course_config.center_first, course_config.white_opening == WHITE_OPEN_UPPER ? "rows 9..15" :
             course_config.white_opening == WHITE_OPEN_LOWER ? "rows 1..7" : "unrestricted (configurable)");
-        return course_terminal_run(&game, &limits, human_side, !strcmp(mode, "pvp"), stdin, stdout, stderr);
+        return course_terminal_run(&game, &limits, human_side, !strcmp(mode, "pvp"), stdin, stdout,
+                                   show_stats ? stderr : NULL);
     }
     if (strcmp(mode, "protocol") == 0)
-        return text_protocol_run(&game, &limits, stdin, stdout, stderr);
+        return text_protocol_run(&game, &limits, stdin, stdout, show_stats ? stderr : NULL);
     if (strcmp(mode, "selfplay") == 0) human_side = STONE_EMPTY;
-    return terminal_run(&game, &limits, human_side, stdin, stdout, stderr);
+    return terminal_run(&game, &limits, human_side, stdin, stdout, show_stats ? stderr : NULL);
 }
