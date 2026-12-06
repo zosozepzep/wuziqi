@@ -32,6 +32,9 @@ typedef struct {
      * chosen move; refuted moves are excluded and the search restarts. Losing
      * scores no longer end iteration early. Independent of vcf_depth. */
     int verify_wins;
+    /* Evaluate positions and order moves with the embedded network instead of
+     * the hand-written patterns. Wins, blocks and legality stay with the rules. */
+    int use_nn;
 } SearchLimits;
 
 typedef enum { AI_OK = 0, AI_NO_MOVE, AI_INVALID_ARGUMENT } AIStatus;

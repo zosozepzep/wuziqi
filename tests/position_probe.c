@@ -23,8 +23,8 @@ int main(int argc, char **argv)
     char color[16], rule[32], cells[32];
     int size, row, col, i, vcf_only = 0;
     if (argc > 1 && !strcmp(argv[argc - 1], "--vcf-only")) { vcf_only = 1; --argc; }
-    if (argc < 2 || argc > 16) {
-        fprintf(stderr, "Usage: gomoku_probe FILE [depth tt_mb ordering incremental vcf_depth vcf_nodes nodes time_ms center_first white_opening fast_threats window_ordering keep_fours verify_wins] [--vcf-only]\n");
+    if (argc < 2 || argc > 17) {
+        fprintf(stderr, "Usage: gomoku_probe FILE [depth tt_mb ordering incremental vcf_depth vcf_nodes nodes time_ms center_first white_opening fast_threats window_ordering keep_fours verify_wins use_nn] [--vcf-only]\n");
         return 2;
     }
     for (i = 2; i < argc; ++i) {
@@ -47,6 +47,7 @@ int main(int argc, char **argv)
         if (i == 13) { if (value > 1) return 2; limits.use_window_ordering = (int)value; }
         if (i == 14) { if (value > 1) return 2; limits.keep_fours = (int)value; }
         if (i == 15) { if (value > 1) return 2; limits.verify_wins = (int)value; }
+        if (i == 16) { if (value > 1) return 2; limits.use_nn = (int)value; }
     }
     file = fopen(argv[1], "r");
     if (!file) return 2;
@@ -84,6 +85,7 @@ int main(int argc, char **argv)
         budget.started = platform_now_ms(NULL);
         position_init(&position, &board, rules, &weights, limits.use_incremental, limits.use_fast_threats, &result);
         position.window_ordering = limits.use_window_ordering;
+        if (limits.use_nn) position_enable_nn(&position);
         vcf_search(&position, side, &budget, limits.vcf_depth, limits.vcf_nodes, 0, &proof);
         result.vcf_status = proof.status;
         result.vcf_nodes = proof.nodes;

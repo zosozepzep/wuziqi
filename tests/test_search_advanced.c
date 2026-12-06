@@ -1,5 +1,6 @@
 #include "gomoku/ai.h"
 #include "gomoku/line_rules.h"
+#include "gomoku/course_rules.h"
 #include "position.h"
 #include "transposition.h"
 #include <stdio.h>
@@ -283,8 +284,102 @@ static void test_vcf(void)
     CHECK(proof.status == VCF_NOT_FOUND); /* Opponent wins first: attack is invalid. */
 }
 
+/* The network replaces the evaluation and the ordering only: wins, blocks
+ * and forbidden points are still decided by the rules. */
+static void test_network_search(void)
+{
+    CourseRuleConfig config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet course = rules_course2025(&config);
+    SearchLimits limits = ai_default_limits();
+    SearchResult result, classic;
+    SearchPosition position;
+    PositionUndo undo;
+    SearchResult stats = {0};
+    EvaluationWeights weights = evaluation_default_weights();
+    Board board;
+    int i, game;
+    limits.max_depth = 4;
+    limits.use_nn = 2;
+    board_init(&board, 15);
+    board_place(&board, at(7,7), STONE_BLACK);
+    CHECK(ai_choose_move(&board, STONE_WHITE, &course, &limits, NULL, &result) == AI_INVALID_ARGUMENT);
+    limits.use_nn = 1;
+
+    /* Own five: take it, and report a winning score. */
+    board_init(&board, 15);
+    for (i = 0; i < 4; ++i) {
+        board_place(&board, at(7,5+i), STONE_WHITE);
+        board_place(&board, at(3+2*i,1), STONE_BLACK);
+    }
+    board_place(&board, at(7,4), STONE_BLACK);
+    CHECK(ai_choose_move(&board, STONE_WHITE, &course, &limits, NULL, &result) == AI_OK);
+    CHECK(move_equal(result.move, at(7,9)));
+    CHECK(result.score > AI_MATE_SCORE / 2);
+    /* The same shape seen by the opponent: block it. */
+    board_place(&board, at(12,12), STONE_WHITE);
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &result) == AI_OK);
+    CHECK(move_equal(result.move, at(7,9)));
+
+    /* H8 is a double three for black (G8 J8 H7 H9): never played. */
+    board_init(&board, 15);
+    board_place(&board, at(7,6), STONE_BLACK); board_place(&board, at(7,9), STONE_BLACK);
+    board_place(&board, at(6,7), STONE_BLACK); board_place(&board, at(8,7), STONE_BLACK);
+    board_place(&board, at(1,1), STONE_WHITE); board_place(&board, at(1,13), STONE_WHITE);
+    board_place(&board, at(13,1), STONE_WHITE); board_place(&board, at(13,13), STONE_WHITE);
+    CHECK(!rules_is_legal(&course, &board, at(7,7), STONE_BLACK));
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &result) == AI_OK);
+    CHECK(rules_is_legal(&course, &board, result.move, STONE_BLACK));
+
+    /* Random course games: every chosen move is legal, scores stay below mate
+     * level unless the search proved something, other sizes work. */
+    for (game = 0; game < 6; ++game) {
+        const RuleSet *rules = game < 4 ? &course : rules_freestyle();
+        int size = game < 4 ? 15 : game == 4 ? 9 : 19;
+        Stone side = STONE_BLACK;
+        board_init(&board, size);
+        limits.max_depth = 2;
+        for (i = 0; i < 30; ++i) {
+            if (rules_position_result(rules, &board) != GAME_ONGOING) break;
+            CHECK(ai_choose_move(&board, side, rules, &limits, NULL, &result) == AI_OK);
+            CHECK(rules_is_legal(rules, &board, result.move, side));
+            CHECK(result.score <= AI_MATE_SCORE && result.score >= -AI_MATE_SCORE);
+            board_place(&board, result.move, side);
+            if (rules_after_move(rules, &board, result.move) != GAME_ONGOING) break;
+            side = stone_other(side);
+        }
+    }
+
+    /* The switch is off by default and then nothing changes. */
+    limits = ai_default_limits();
+    CHECK(limits.use_nn == 0);
+    limits.max_depth = 4;
+    board_init(&board, 15);
+    board_place(&board, at(7,7), STONE_BLACK); board_place(&board, at(8,8), STONE_WHITE);
+    board_place(&board, at(7,9), STONE_BLACK);
+    CHECK(ai_choose_move(&board, STONE_WHITE, &course, &limits, NULL, &classic) == AI_OK);
+    CHECK(classic.line_updates > 0);
+    limits.use_nn = 1;
+    CHECK(ai_choose_move(&board, STONE_WHITE, &course, &limits, NULL, &result) == AI_OK);
+
+    /* Make and unmake keep the network state equal to a fresh one. */
+    position_init(&position, &board, &course, &weights, 1, 1, &stats);
+    position_enable_nn(&position);
+    i = position_evaluate(&position, STONE_WHITE);
+    position_make(&position, at(6,8), STONE_WHITE, &undo);
+    {
+        SearchPosition fresh;
+        position_init(&fresh, &position.board, &course, &weights, 1, 1, &stats);
+        position_enable_nn(&fresh);
+        CHECK(position_evaluate(&position, STONE_BLACK) == position_evaluate(&fresh, STONE_BLACK));
+        CHECK(position_move_order(&position, at(6,6), STONE_BLACK) == position_move_order(&fresh, at(6,6), STONE_BLACK));
+    }
+    position_unmake(&position, &undo);
+    CHECK(position_evaluate(&position, STONE_WHITE) == i);
+}
+
 int main(void)
 {
+    test_network_search();
     test_incremental();
     test_transposition();
     test_equivalence();

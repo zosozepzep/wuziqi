@@ -29,6 +29,7 @@ static void usage(FILE *output)
         "  --window-ordering 0|1          (default: 1; 0 = v0.5.2 contiguous-run move ordering)\n"
         "  --keep-fours 0|1               (default: 1; four-making moves ignore --candidates)\n"
         "  --verify-wins 0|1              (default: 1; check winning scores against an opponent VCF)\n"
+        "  --eval classic|nn              (default: classic; nn = embedded line-pattern network)\n"
         "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
         "  --version\n"
@@ -124,6 +125,9 @@ int main(int argc, char **argv)
             else if (strcmp(option, "--verify-wins") == 0) limits.verify_wins = (int)parsed;
             else if (strcmp(option, "--incremental") == 0) limits.use_incremental = (int)parsed;
             else limits.use_fast_threats = (int)parsed;
+        } else if (strcmp(option, "--eval") == 0) {
+            if (strcmp(value, "classic") && strcmp(value, "nn")) goto bad;
+            limits.use_nn = strcmp(value, "nn") == 0;
         } else if (strcmp(option, "--vcf-depth") == 0) {
             if (!number(value, AI_MAX_VCF_DEPTH, &parsed)) goto bad;
             limits.vcf_depth = (int)parsed;

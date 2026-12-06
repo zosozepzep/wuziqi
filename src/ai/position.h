@@ -1,6 +1,7 @@
 #ifndef GOMOKU_SEARCH_POSITION_H
 #define GOMOKU_SEARCH_POSITION_H
 #include "gomoku/ai.h"
+#include "nn.h"
 
 typedef struct {
     Board board;
@@ -16,6 +17,8 @@ typedef struct {
     int lines[4][2 * GOMOKU_MAX_SIZE - 1];
     int evaluation;
     SearchResult *stats;
+    int use_nn; /* Set by position_enable_nn: the network replaces evaluation and ordering. */
+    NnState nn;
 } SearchPosition;
 
 typedef struct {
@@ -29,6 +32,8 @@ uint64_t position_full_hash(const Board *board);
 uint64_t position_key(const SearchPosition *position, Stone side);
 void position_init(SearchPosition *position, const Board *board, const RuleSet *rules,
                    const EvaluationWeights *weights, int incremental, int fast_threats, SearchResult *stats);
+/* Call right after position_init to evaluate and order moves with the network. */
+void position_enable_nn(SearchPosition *position);
 void position_make(SearchPosition *position, Move move, Stone side, PositionUndo *undo);
 void position_unmake(SearchPosition *position, const PositionUndo *undo);
 int position_wins(SearchPosition *position, Stone side, Move *moves);

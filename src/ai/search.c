@@ -272,7 +272,8 @@ static int valid_limits(const SearchLimits *limits)
         (limits->use_fast_threats == 0 || limits->use_fast_threats == 1) &&
         (limits->use_window_ordering == 0 || limits->use_window_ordering == 1) &&
         (limits->keep_fours == 0 || limits->keep_fours == 1) &&
-        (limits->verify_wins == 0 || limits->verify_wins == 1);
+        (limits->verify_wins == 0 || limits->verify_wins == 1) &&
+        (limits->use_nn == 0 || limits->use_nn == 1);
 }
 
 /* Does the opponent have a proven VCF after side plays move? Leaves the
@@ -378,6 +379,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     position_init(&search.position, board, rules, weights ? weights : &defaults,
                   limits->use_incremental, limits->use_fast_threats, result);
     search.position.window_ordering = limits->use_window_ordering;
+    if (limits->use_nn) position_enable_nn(&search.position);
     result->score = position_evaluate(&search.position, side);
     tt_init(&search.table, limits->tt_mb);
     result->tt_bytes = search.table.count * sizeof(TTEntry);
@@ -476,6 +478,7 @@ AIStatus ai_find_vcf(const Board *board, Stone side, const RuleSet *rules,
     if (limits->now_ms) budget.started = limits->now_ms(limits->clock_context);
     position_init(&position, board, rules, &weights, limits->use_incremental, limits->use_fast_threats, &stats);
     position.window_ordering = limits->use_window_ordering;
+    if (limits->use_nn) position_enable_nn(&position);
     vcf_search(&position, side, &budget, limits->vcf_depth, limits->vcf_nodes, 0, result);
     return AI_OK;
 }

@@ -1,6 +1,7 @@
 """Run independent position fixtures through the C analysis executable."""
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ def probe_position(probe, case, options):
     options += defaults[len(options):]
     options += [int(config.get("center_first", True)), ("any", "upper", "lower").index(config.get("white_opening", "any")), case.get("fast_threats", 1)]
     options += [case.get("window_ordering", 1), case.get("keep_fours", 1), case.get("verify_wins", 1)]
+    options += [case.get("use_nn", int(os.environ.get("GOMOKU_TACTICS_NN", "0")))]
     if case.get("vcf_only"):
         options += ["--vcf-only"]
     with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", suffix=".pos", delete=False) as stream:

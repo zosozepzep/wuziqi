@@ -112,6 +112,12 @@ void position_init(SearchPosition *position, const Board *board, const RuleSet *
         }
 }
 
+void position_enable_nn(SearchPosition *position)
+{
+    position->use_nn = 1;
+    nn_init(&position->nn, &position->board);
+}
+
 void position_make(SearchPosition *position, Move move, Stone side, PositionUndo *undo)
 {
     int direction, row, col;
@@ -126,10 +132,12 @@ void position_make(SearchPosition *position, Move move, Stone side, PositionUndo
     }
     board_place(&position->board, move, side);
     position->hash ^= stone_key(move, side);
+    if (position->use_nn) nn_update(&position->nn, &position->board, move);
     if (!position->incremental) return;
     neighbors_change(position, move, 1);
-    position->evaluation += (side == STONE_BLACK ? 1 : -1) * evaluate_center(&position->board, move, &position->weights);
-    for (direction = 0; direction < 4; ++direction) {
+    if (!position->use_nn) position->evaluation += (side == STONE_BLACK ? 1 : -1) *
+        evaluate_center(&position->board, move, &position->weights);
+    for (direction = 0; !position->use_nn && direction < 4; ++direction) {
         int index = position_line_index(&position->board, move, direction);
         int value = evaluate_line(&position->board, direction, index, &position->weights);
         position->evaluation += value - position->lines[direction][index];
@@ -150,6 +158,7 @@ void position_unmake(SearchPosition *position, const PositionUndo *undo)
     int direction;
     board_remove(&position->board, undo->move);
     position->hash ^= stone_key(undo->move, undo->side);
+    if (position->use_nn) nn_update(&position->nn, &position->board, undo->move);
     if (!position->incremental) return;
     neighbors_change(position, undo->move, -1);
     position->evaluation = undo->evaluation;
@@ -190,6 +199,7 @@ int position_evaluate(SearchPosition *position, Stone side)
 {
     int score;
     ++position->stats->eval_calls;
+    if (position->use_nn) return nn_evaluate(&position->nn, side);
     if (!position->incremental) return evaluate_position(&position->board, side, &position->weights);
     score = side == STONE_BLACK ? position->evaluation : -position->evaluation;
     return score > 1000000 ? 1000000 : score < -1000000 ? -1000000 : score;
@@ -197,6 +207,7 @@ int position_evaluate(SearchPosition *position, Stone side)
 
 int position_move_order(const SearchPosition *position, Move move, Stone side)
 {
+    if (position->use_nn) return nn_policy(&position->nn, move, side);
     return position->window_ordering ?
         evaluate_move_order_windows(&position->board, move, side, &position->weights) :
         evaluate_move_order(&position->board, move, side, &position->weights);

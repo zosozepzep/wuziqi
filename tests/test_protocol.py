@@ -28,6 +28,25 @@ class ProtocolTests(unittest.TestCase):
         nodes = [[re.search(r"nodes=(\d+)", line).group(1) for line in run_] for run_ in lines]
         self.assertEqual(nodes[0], nodes[1])
         self.assertGreater(int(nodes[0][-1]), 100)
+    def test_network_evaluation_switch(self):
+        bench = subprocess.run([EXECUTABLE, "--mode", "bench", "--depth", "4", "--eval", "nn"],
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(bench.returncode, 0, bench.stderr)
+        self.assertRegex(bench.stdout.splitlines()[-1], r"^BENCH total nodes=\d+ ms=\d+ nps=\d+$")
+        classic = subprocess.run([EXECUTABLE, "--mode", "bench", "--depth", "4", "--eval", "classic"],
+                                 capture_output=True, text=True, timeout=60)
+        default = subprocess.run([EXECUTABLE, "--mode", "bench", "--depth", "4"],
+                                 capture_output=True, text=True, timeout=60)
+        nodes = lambda run_: re.findall(r"nodes=(\d+)", run_.stdout)
+        self.assertEqual(nodes(classic), nodes(default))
+        self.assertNotEqual(nodes(bench), nodes(default))
+        bad = subprocess.run([EXECUTABLE, "--eval", "bogus"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(bad.returncode, 2)
+        small = run_game("", "--mode", "selfplay", "--size", "9", "--eval", "nn")
+        self.assertEqual(small.returncode, 0, small.stderr)
+        played = run_game("play 8 8\ngenmove\nquit\n", "--eval", "nn", "--rules", "course2025")
+        self.assertEqual(played.returncode, 0, played.stderr)
+        self.assertRegex(played.stdout, r"MOVE white \d+ \d+ ongoing")
     def test_analysis_stats_and_feature_switches(self):
         result = run_game("info\nstats\nplay 8 8\nanalyze\nstats\nstatus\nvcf\nstatus\nquit\n",
                           "--tt-mb", "0", "--ordering", "0", "--incremental", "0", "--vcf-depth", "0")
