@@ -77,6 +77,7 @@ if(BUILD_TESTING)
         set_tests_properties(yixin_adapter PROPERTIES TIMEOUT 30)
         add_test(NAME rapfi_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rapfi.py)
         add_test(NAME nn_python COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nn_python.py)
+        add_test(NAME training_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_training_data.py)
         add_test(NAME nn_parity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nn_parity.py
             $<TARGET_FILE:gomoku_nn_probe> ${CMAKE_CURRENT_SOURCE_DIR}/training/weights/random-1.npz)
         set_tests_properties(rapfi_adapter PROPERTIES TIMEOUT 30)
