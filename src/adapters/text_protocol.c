@@ -38,7 +38,7 @@ int text_protocol_run(Game *game, const SearchLimits *limits,
             fflush(output);
             return 0;
         } else if (count == 1 && strcmp(tokens[0], "info") == 0) {
-            fprintf(output, "INFO name=gomoku version=0.5.2 stats=1 analyze=1 vcf=1\n");
+            fprintf(output, "INFO name=gomoku version=0.5.3 stats=1 analyze=1 vcf=1\n");
         } else if (count == 1 && strcmp(tokens[0], "stats") == 0) {
             if (have_search) print_stats_line(&last_search, output, "STATS");
             else fprintf(output, "ERROR no_search\n");
