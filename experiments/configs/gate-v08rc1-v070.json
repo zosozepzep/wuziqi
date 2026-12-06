@@ -1,0 +1,39 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "seed": 61701,
+  "openings": "data/openings/course-balanced-v08.json",
+  "pairs": 50,
+  "depth": 12,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2000,
+  "draw_white_wins": true,
+  "engines": {
+    "a": {
+      "name": "v08-rc1-vct12",
+      "command": [
+        "baselines/v0.8-rc1/gomoku.exe",
+        "--eval",
+        "nn",
+        "--vct-depth",
+        "12",
+        "--vct-nodes",
+        "10000"
+      ]
+    },
+    "b": {
+      "name": "v070-frozen",
+      "command": [
+        "baselines/v0.7.0/gomoku.exe",
+        "--eval",
+        "nn"
+      ]
+    }
+  }
+}
