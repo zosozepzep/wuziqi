@@ -75,7 +75,7 @@ int main(int argc, char **argv)
         const char *option = argv[i], *value;
         uint64_t parsed;
         if (strcmp(option, "--help") == 0) { usage(stdout); return 0; }
-        if (strcmp(option, "--version") == 0) { puts("gomoku 0.7.0"); return 0; }
+        if (strcmp(option, "--version") == 0) { puts("gomoku 0.7.1"); return 0; }
         if (++i == argc) { fprintf(stderr, "Missing value for %s.\n", option); return 2; }
         value = argv[i];
         if (strcmp(option, "--mode") == 0) {

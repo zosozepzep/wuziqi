@@ -76,7 +76,7 @@ int course_terminal_run(Game *game, const SearchLimits *limits, Stone human_side
     Match match = {{0, 0}, STONE_BLACK};
     int foul_end = 0;
     match.first_side = two_humans ? STONE_BLACK : human_side;
-    fprintf(output, "Gomoku 0.7.0 | %dx%d | %s | X=black O=white; x/o=last move\n",
+    fprintf(output, "Gomoku 0.7.1 | %dx%d | %s | X=black O=white; x/o=last move\n",
             game->board.size, game->board.size, game->rules->name);
     if (two_humans) fputs("Two human players.\n", output);
     else fprintf(output, "You are %s.\nEvaluation: %s.\n", stone_name(human_side),
