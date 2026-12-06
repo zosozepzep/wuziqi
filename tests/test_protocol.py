@@ -142,7 +142,7 @@ class ProtocolTests(unittest.TestCase):
         for options in [("--size", "20"), ("--depth", "0"), ("--nodes", "-1"),
                         ("--time-ms", "18446744073709551616"), ("--rules", "renju"),
                         ("--mode", "bad"), ("--size",), ("--tt-mb", "257"),
-                        ("--ordering", "2"), ("--vcf-depth", "13"), ("--vcf-nodes", "-1"), ("--fast-threats", "2")]:
+                        ("--ordering", "2"), ("--vcf-depth", "13"), ("--vcf-nodes", "-1"), ("--vct-depth", "13"), ("--vct-nodes", "0"), ("--fast-threats", "2")]:
             result = run_game("", *options)
             self.assertEqual(result.returncode, 2, options)
             self.assertEqual(result.stdout, "")

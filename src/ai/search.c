@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define AI_MAX_REJECTIONS 4
+#define AI_MAX_VCT_REJECTIONS 8
 #define AI_VERIFY_VCF_DEPTH 8
 #define AI_VERIFY_VCF_NODES 20000
 
@@ -17,8 +18,10 @@ typedef struct {
     int history[2][GOMOKU_MAX_SIZE][GOMOKU_MAX_SIZE];
     Move killers[AI_MAX_DEPTH + 4][2];
     /* Root moves whose claimed win was refuted by an opponent VCF. */
-    Move excluded[AI_MAX_REJECTIONS];
-    int refutation_length[AI_MAX_REJECTIONS], excluded_count, root_exhausted;
+    Move excluded[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS];
+    int refutation_length[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS], excluded_count, root_exhausted;
+    /* Last root move after which the opponent's forcing search found nothing. */
+    Move safe_move;
 } Search;
 
 SearchLimits ai_default_limits(void)
@@ -36,6 +39,7 @@ SearchLimits ai_default_limits(void)
     limits.use_window_ordering = 1;
     limits.keep_fours = 1;
     limits.verify_wins = 1;
+    limits.vct_nodes = 10000;
     return limits;
 }
 
@@ -273,7 +277,48 @@ static int valid_limits(const SearchLimits *limits)
         (limits->use_window_ordering == 0 || limits->use_window_ordering == 1) &&
         (limits->keep_fours == 0 || limits->keep_fours == 1) &&
         (limits->verify_wins == 0 || limits->verify_wins == 1) &&
-        (limits->use_nn == 0 || limits->use_nn == 1);
+        (limits->use_nn == 0 || limits->use_nn == 1) &&
+        limits->vct_depth >= 0 && limits->vct_depth <= AI_MAX_VCF_DEPTH;
+}
+
+/* Node and time allowance of one forcing search; 0 when nothing is left. */
+static uint64_t vct_allowance(const Search *search, uint64_t *time_cap)
+{
+    const SearchLimits *limits = search->budget.limits;
+    uint64_t cap = limits->vct_nodes;
+    *time_cap = 0;
+    if (limits->node_limit && cap > limits->node_limit / 4) cap = limits->node_limit / 4;
+    if (limits->time_limit_ms) {
+        uint64_t elapsed = limits->now_ms(limits->clock_context) - search->budget.started;
+        if (elapsed >= limits->time_limit_ms) return 0;
+        *time_cap = (limits->time_limit_ms - elapsed) / 4;
+        if (!*time_cap) return 0;
+    }
+    return cap;
+}
+
+/* Does the opponent have a forcing win (fours and open threes) after side
+ * plays move? Anything short of a found win accepts the move. */
+static int loses_to_vct(Search *search, Stone side, Move move, int *length)
+{
+    SearchPosition *position = &search->position;
+    PositionUndo undo;
+    VcfResult proof;
+    uint64_t time_cap, cap = vct_allowance(search, &time_cap);
+    int lost = 0;
+    if (!cap) return 0;
+    position_make(position, move, side, &undo);
+    if (rules_after_move(position->rules, &position->board, move) == GAME_ONGOING) {
+        vct_search(position, stone_other(side), &search->budget, search->budget.limits->vct_depth,
+                   cap, time_cap, &proof);
+        search->budget.stats->vct_nodes += proof.nodes;
+        if (proof.status == VCF_WIN) {
+            lost = 1;
+            *length = proof.length;
+        }
+    }
+    position_unmake(position, &undo);
+    return lost;
 }
 
 /* Does the opponent have a proven VCF after side plays move? Leaves the
@@ -339,6 +384,15 @@ static void resign_to_longest(const Search *search, SearchResult *result)
     result->pv_length = 0;
 }
 
+/* Root moves are exhausted or a rejection cap is reached. A forcing-search
+ * rejection is evidence, not a proof, so then the score stays an estimate. */
+static void give_up(Search *search, Stone side, SearchResult *result)
+{
+    resign_to_longest(search, result);
+    if (result->vct_rejections) result->score = position_evaluate(&search->position, side);
+    search->budget.stop = AI_STOP_TACTIC;
+}
+
 AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                         const SearchLimits *limits, const EvaluationWeights *weights,
                         SearchResult *result)
@@ -356,6 +410,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     search.budget.limits = limits;
     search.budget.stats = result;
     search.principal_move = move_none();
+    search.safe_move = move_none();
     for (row = 0; row < AI_MAX_DEPTH + 4; ++row)
         search.killers[row][0] = search.killers[row][1] = move_none();
     if (limits->now_ms) search.budget.started = limits->now_ms(limits->clock_context);
@@ -406,14 +461,32 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
             }
         }
     }
+    if (own_stones >= 2 && limits->vct_depth && !budget_check(&search.budget)) {
+        VcfResult proof;
+        uint64_t time_cap, cap = vct_allowance(&search, &time_cap);
+        int length = 0;
+        if (cap) {
+            vct_search(&search.position, side, &search.budget, limits->vct_depth, cap, time_cap, &proof);
+            result->vct_nodes += proof.nodes;
+            /* The forcing search is not a proof: at least rule out a four sequence in reply. */
+            if (proof.status == VCF_WIN && !refuted_by_vcf(&search, side, proof.line[0], &length) &&
+                !search.budget.aborted) {
+                result->move = proof.line[0];
+                result->score = AI_MATE_SCORE - proof.length;
+                result->pv_length = proof.length;
+                memcpy(result->pv, proof.line, (size_t)proof.length * sizeof(Move));
+                search.budget.stop = AI_STOP_VCF;
+                goto done;
+            }
+        }
+    }
     for (depth = 1; depth <= limits->max_depth; ++depth) {
         Move best = result->move;
         int score = negamax(&search, side, depth, -AI_MATE_SCORE, AI_MATE_SCORE, 0, 2, &best);
         int length = 0;
         if (search.budget.aborted) break;
         if (search.root_exhausted) {
-            resign_to_longest(&search, result);
-            search.budget.stop = AI_STOP_TACTIC;
+            give_up(&search, side, result);
             break;
         }
         result->move = best;
@@ -429,9 +502,8 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                 search.refutation_length[search.excluded_count++] = length;
                 ++result->verify_rejections;
                 fallback = unrefuted_fallback(&search, side);
-                if (search.excluded_count == AI_MAX_REJECTIONS || fallback.row < 0) {
-                    resign_to_longest(&search, result);
-                    search.budget.stop = AI_STOP_TACTIC;
+                if (result->verify_rejections == AI_MAX_REJECTIONS || fallback.row < 0) {
+                    give_up(&search, side, result);
                     break;
                 }
                 tt_clear(&search.table);
@@ -450,6 +522,31 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
         if (score < -AI_MATE_SCORE / 2 && !limits->verify_wins) {
             search.budget.stop = AI_STOP_TACTIC;
             break;
+        }
+        /* Before settling on a move, make sure it does not hand the opponent
+         * a forcing win the fixed-depth search cannot see. Each distinct
+         * best move is checked once. */
+        if (limits->vct_depth && score >= -AI_MATE_SCORE / 2 && !move_equal(best, search.safe_move)) {
+            if (loses_to_vct(&search, side, best, &length)) {
+                Move fallback;
+                search.excluded[search.excluded_count] = best;
+                search.refutation_length[search.excluded_count++] = length;
+                ++result->vct_rejections;
+                fallback = unrefuted_fallback(&search, side);
+                if (result->vct_rejections == AI_MAX_VCT_REJECTIONS || fallback.row < 0) {
+                    give_up(&search, side, result);
+                    break;
+                }
+                tt_clear(&search.table);
+                search.principal_move = move_none();
+                result->move = fallback;
+                result->score = position_evaluate(&search.position, side);
+                result->completed_depth = 0;
+                depth = 0;
+                continue;
+            }
+            if (search.budget.aborted) break;
+            search.safe_move = best;
         }
     }
 done:

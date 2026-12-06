@@ -35,6 +35,11 @@ typedef struct {
     /* Evaluate positions and order moves with the embedded network instead of
      * the hand-written patterns. Wins, blocks and legality stay with the rules. */
     int use_nn;
+    /* Forcing search with fours and open threes at the root: look for an own
+     * win first, and reject moves after which the opponent has one.
+     * vct_depth counts attacker moves, 0 disables; vct_nodes caps each search. */
+    int vct_depth;
+    uint64_t vct_nodes;
 } SearchLimits;
 
 typedef enum { AI_OK = 0, AI_NO_MOVE, AI_INVALID_ARGUMENT } AIStatus;
@@ -65,6 +70,8 @@ typedef struct {
     uint64_t fast_win_checks, vcf_candidates, vcf_filtered, vcf_attack_checks;
     uint64_t kept_fours; /* Moves retained past the candidate cut because they make a four. */
     int verify_rejections; /* Root moves refuted by an opponent VCF in this decision. */
+    uint64_t vct_nodes;
+    int vct_rejections; /* Root moves dropped because the opponent's forcing search found a win. */
 } SearchResult;
 
 SearchLimits ai_default_limits(void); /* No clock dependency; time disabled. */

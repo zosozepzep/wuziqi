@@ -3,6 +3,7 @@
 #include "gomoku/course_rules.h"
 #include "position.h"
 #include "transposition.h"
+#include "search_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -377,8 +378,81 @@ static void test_network_search(void)
     CHECK(position_evaluate(&position, STONE_WHITE) == i);
 }
 
+/* Does the opponent of side have a forcing win after side plays move? */
+static int loses_to_forcing(const Board *board, Move move, Stone side, const RuleSet *rules)
+{
+    SearchLimits limits = ai_default_limits();
+    SearchPosition position;
+    SearchResult stats;
+    SearchBudget budget;
+    EvaluationWeights weights = evaluation_default_weights();
+    VcfResult proof;
+    Board after = *board;
+    CHECK(board_place(&after, move, side));
+    memset(&stats, 0, sizeof(stats));
+    memset(&budget, 0, sizeof(budget));
+    budget.limits = &limits;
+    budget.stats = &stats;
+    position_init(&position, &after, rules, &weights, 1, 1, &stats);
+    position.window_ordering = 1;
+    vct_search(&position, stone_other(side), &budget, 8, 200000, 0, &proof);
+    return proof.status == VCF_WIN;
+}
+
+static void test_forcing_search_at_the_root(void)
+{
+    SearchLimits limits = ai_default_limits();
+    SearchResult r;
+    Board board;
+    int i;
+    CHECK(limits.vct_depth == 0 && limits.vct_nodes > 0);
+    /* White threatens a double three at (7,7); it has no four anywhere. */
+    board_init(&board, 15);
+    board_place(&board, at(7,5), STONE_WHITE); board_place(&board, at(7,6), STONE_WHITE);
+    board_place(&board, at(5,7), STONE_WHITE); board_place(&board, at(6,7), STONE_WHITE);
+    board_place(&board, at(0,0), STONE_BLACK); board_place(&board, at(0,14), STONE_BLACK);
+    board_place(&board, at(14,0), STONE_BLACK); board_place(&board, at(14,14), STONE_BLACK);
+    limits.max_depth = 2;
+    limits.vct_depth = 13;
+    CHECK(ai_choose_move(&board, STONE_WHITE, rules_freestyle(), &limits, NULL, &r) == AI_INVALID_ARGUMENT);
+    /* Attack: the forcing win is found before the ordinary search starts. */
+    limits.vct_depth = 6;
+    CHECK(ai_choose_move(&board, STONE_WHITE, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(move_equal(r.move, at(7,7)));
+    CHECK(r.stop == AI_STOP_VCF && r.score > AI_MATE_SCORE / 2 && r.vct_nodes > 0);
+    limits.vct_depth = 0;
+    CHECK(ai_choose_move(&board, STONE_WHITE, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(r.stop != AI_STOP_VCF && r.vct_nodes == 0 && r.vct_rejections == 0);
+    /* Defence: whatever black plays must not leave white a forcing win.
+     * Two more black stones take away white's diagonals, so that stopping
+     * the double three is enough. */
+    board_place(&board, at(6,6), STONE_BLACK); board_place(&board, at(5,8), STONE_BLACK);
+    limits.vct_depth = 6;
+    for (i = 1; i <= 4; ++i) {
+        limits.max_depth = i;
+        CHECK(ai_choose_move(&board, STONE_BLACK, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+        CHECK(rules_is_legal(rules_freestyle(), &board, r.move, STONE_BLACK));
+        CHECK(!loses_to_forcing(&board, r.move, STONE_BLACK, rules_freestyle()));
+    }
+    /* Nothing holds: two separate double threes. A legal move still comes back. */
+    board_place(&board, at(11,9), STONE_WHITE); board_place(&board, at(11,10), STONE_WHITE);
+    board_place(&board, at(9,11), STONE_WHITE); board_place(&board, at(10,11), STONE_WHITE);
+    board_place(&board, at(0,2), STONE_BLACK); board_place(&board, at(2,14), STONE_BLACK);
+    board_place(&board, at(14,12), STONE_BLACK); board_place(&board, at(12,0), STONE_BLACK);
+    limits.max_depth = 3;
+    CHECK(ai_choose_move(&board, STONE_BLACK, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(rules_is_legal(rules_freestyle(), &board, r.move, STONE_BLACK));
+    CHECK(r.vct_rejections >= 1);
+    /* A node budget still bounds everything. */
+    limits.node_limit = 200;
+    CHECK(ai_choose_move(&board, STONE_BLACK, rules_freestyle(), &limits, NULL, &r) == AI_OK);
+    CHECK(r.nodes <= 200);
+    CHECK(rules_is_legal(rules_freestyle(), &board, r.move, STONE_BLACK));
+}
+
 int main(void)
 {
+    test_forcing_search_at_the_root();
     test_network_search();
     test_incremental();
     test_transposition();

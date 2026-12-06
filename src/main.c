@@ -32,6 +32,8 @@ static void usage(FILE *output)
         "  --eval classic|nn              (default: classic; course default: nn = embedded line-pattern network)\n"
         "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
+        "  --vct-depth 0..12              (default: 0; forcing search with fours and open threes at the root)\n"
+        "  --vct-nodes N                  (default: 10000; node cap of each forcing search)\n"
         "  --version\n"
         "  --help\n"
         "course/pvp: 15x15, A1..O15; other adapters: row column, starting at 1.\n"
@@ -130,6 +132,12 @@ int main(int argc, char **argv)
             if (strcmp(value, "classic") && strcmp(value, "nn")) goto bad;
             limits.use_nn = strcmp(value, "nn") == 0;
             explicit_eval = 1;
+        } else if (strcmp(option, "--vct-depth") == 0) {
+            if (!number(value, AI_MAX_VCF_DEPTH, &parsed)) goto bad;
+            limits.vct_depth = (int)parsed;
+        } else if (strcmp(option, "--vct-nodes") == 0) {
+            if (!number(value, UINT64_MAX, &parsed) || !parsed) goto bad;
+            limits.vct_nodes = parsed;
         } else if (strcmp(option, "--vcf-depth") == 0) {
             if (!number(value, AI_MAX_VCF_DEPTH, &parsed)) goto bad;
             limits.vcf_depth = (int)parsed;
