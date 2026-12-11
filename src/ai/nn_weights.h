@@ -3,18 +3,27 @@
 #define GOMOKU_NN_WEIGHTS_H
 #include <stdint.h>
 
-#define NN_DIM 32
+#define NN_DIM 192
+#define NN_VAL_IN 384
+#define NN_VAL_H1 128
+#define NN_VAL_H2 64
+#define NN_VAL_PHASES 4
+#define NN_SPATIAL_DIM 64
 #define NN_PATTERNS 22143
 
 /* Ascending canonical pattern values; row i of nn_F belongs to nn_canon[i]. */
 extern const int32_t nn_canon[NN_PATTERNS];
 extern const int16_t nn_F[NN_PATTERNS][NN_DIM];
 extern const int16_t nn_P[2][NN_PATTERNS];
-extern const int8_t nn_W1[2][NN_DIM][NN_DIM];
-extern const int32_t nn_B1[2][NN_DIM];
-extern const int8_t nn_W2[2][NN_DIM][NN_DIM];
-extern const int32_t nn_B2[2][NN_DIM];
-extern const int8_t nn_W3[2][NN_DIM];
-extern const int32_t nn_B3[2];
+extern const int8_t nn_WP[2][NN_DIM];
+extern const int8_t nn_WO[2][NN_SPATIAL_DIM];
+extern const int8_t nn_WD[2][NN_SPATIAL_DIM];
+extern const int8_t nn_WK[2][NN_SPATIAL_DIM];
+extern const int8_t nn_W1[2][NN_VAL_PHASES][NN_VAL_H1][NN_VAL_IN];
+extern const int32_t nn_B1[2][NN_VAL_PHASES][NN_VAL_H1];
+extern const int8_t nn_W2[2][NN_VAL_PHASES][NN_SPATIAL_DIM][NN_VAL_H1];
+extern const int32_t nn_B2[2][NN_VAL_PHASES][NN_SPATIAL_DIM];
+extern const int8_t nn_W3[2][NN_VAL_PHASES][NN_SPATIAL_DIM];
+extern const int32_t nn_B3[2][NN_VAL_PHASES];
 
 #endif

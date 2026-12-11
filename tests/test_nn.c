@@ -17,11 +17,14 @@ static int random_below(int bound)
 static void check_same(const NnState *a, const NnState *b, int size)
 {
     int row, col;
+    CHECK(a->move_count == b->move_count);
     CHECK(memcmp(a->acc, b->acc, sizeof(a->acc)) == 0);
     for (row = 0; row < size; ++row)
-        for (col = 0; col < size; ++col)
-            CHECK(memcmp(a->raw[row * GOMOKU_MAX_SIZE + col], b->raw[row * GOMOKU_MAX_SIZE + col],
-                         sizeof(a->raw[0])) == 0);
+        for (col = 0; col < size; ++col) {
+            int idx = row * GOMOKU_MAX_SIZE + col;
+            CHECK(memcmp(a->raw[idx], b->raw[idx], sizeof(a->raw[0])) == 0);
+            CHECK(memcmp(a->cell_sum[idx], b->cell_sum[idx], sizeof(a->cell_sum[0])) == 0);
+        }
 }
 
 static void play_random_games(int size, int games, int max_moves)
@@ -94,6 +97,34 @@ static void test_policy_follows_patterns(void)
     CHECK(nn_policy(&state, centre, STONE_WHITE) == nn_policy(&shifted, moved, STONE_WHITE));
 }
 
+static void test_raw_update_roundtrip(void)
+{
+    static NnState full, raw_only, before;
+    Move seq[] = {{7, 7}, {7, 8}, {6, 7}, {8, 8}, {5, 7}, {8, 7}};
+    Board board;
+    int i;
+    CHECK(board_init(&board, 15));
+    nn_init(&full, &board);
+    raw_only = full;
+    before = full;
+    for (i = 0; i < 6; ++i) {
+        Stone s = (i % 2) ? STONE_WHITE : STONE_BLACK;
+        CHECK(board_place(&board, seq[i], s));
+        nn_update(&full, &board, seq[i]);
+        nn_update_raw(&raw_only, &board, seq[i]);
+        CHECK(nn_cell_flags(&raw_only, seq[0]) == nn_cell_flags(&full, seq[0]));
+        CHECK(nn_policy_linear(&raw_only, (Move){4, 7}, STONE_BLACK) ==
+              nn_policy_linear(&full, (Move){4, 7}, STONE_BLACK));
+        CHECK(nn_cell_has_two_four_points(&raw_only, (Move){4, 7}, STONE_BLACK) ==
+              nn_cell_has_two_four_points(&full, (Move){4, 7}, STONE_BLACK));
+    }
+    for (i = 5; i >= 0; --i) {
+        CHECK(board_remove(&board, seq[i]));
+        nn_update_raw(&raw_only, &board, seq[i]);
+    }
+    check_same(&raw_only, &before, 15);
+}
+
 int main(void)
 {
     CHECK(nn_self_check());
@@ -103,6 +134,7 @@ int main(void)
     play_random_games(5, 20, 25);
     test_uniform_boards();
     test_policy_follows_patterns();
+    test_raw_update_roundtrip();
     puts("nn tests passed");
     return 0;
 }

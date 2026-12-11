@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,35 @@ from . import export
 from .model import LineNet
 
 EVAL_SCALE = 200.0  # teacher evaluation -> win probability: sigmoid(eval / 200)
+
+
+def _build_d4_tables(size=15, device="cpu"):
+    """Construct D4 symmetry lookup tables: src_for_new[8, N] and new_for_src[8, N]."""
+    n = size * size
+    src_for_new = np.empty((8, n), dtype=np.int64)
+    new_for_src = np.empty((8, n), dtype=np.int64)
+    for t in range(8):
+        flip = t >= 4
+        rot = t & 3
+        for r in range(size):
+            for c in range(size):
+                nr, nc = r, (size - 1 - c) if flip else c
+                for _ in range(rot):
+                    nr, nc = nc, size - 1 - nr
+                old_idx = r * size + c
+                new_idx = nr * size + nc
+                src_for_new[t, new_idx] = old_idx
+                new_for_src[t, old_idx] = new_idx
+    return torch.from_numpy(src_for_new).to(device), torch.from_numpy(new_for_src).to(device)
+
+
+def apply_d4(board, move, sym, src_for_new, new_for_src):
+    """Apply per-sample D4 symmetry indices sym [B] in 0..7 to board [B, H, W] and move [B]."""
+    batch, h, w = board.shape
+    flat = board.reshape(batch, h * w)
+    aug_board = torch.gather(flat, 1, src_for_new[sym]).reshape(batch, h, w)
+    aug_move = new_for_src[sym, move]
+    return aug_board, aug_move
 
 
 def load(paths, device):
@@ -31,12 +61,16 @@ def load(paths, device):
     return {key: torch.from_numpy(np.concatenate(value)).to(device) for key, value in parts.items()}
 
 
-def losses(model, data, index, result_weight):
-    logit, policy = model(data["board"][index], data["side"][index])
+def losses(model, data, index, result_weight, d4_tables=None, generator=None):
+    board = data["board"][index]
+    move = data["move"][index].long()
+    if d4_tables is not None:
+        sym = torch.randint(0, 8, (len(index),), device=board.device, generator=generator)
+        board, move = apply_d4(board, move, sym, d4_tables[0], d4_tables[1])
+    logit, policy = model(board, data["side"][index])
     result = data["result"][index].float()
     teacher = torch.sigmoid(data["eval"][index].float() / EVAL_SCALE)
     target = result_weight * result + (1 - result_weight) * teacher
-    move = data["move"][index].long()
     return (F.binary_cross_entropy_with_logits(logit, target), F.cross_entropy(policy, move),
             logit, policy, result, move)
 
@@ -54,6 +88,41 @@ def validate(model, data, index, result_weight, batch):
     return {key: round(value / max(1, len(index)), 5) for key, value in totals.items()}
 
 
+class EmaWeights:
+    """Exponential moving average of trainable parameters (zero inference overhead)."""
+
+    def __init__(self, model, decay):
+        self.decay = float(decay)
+        self.steps = 0
+        self.shadow = {}
+        self.reset(model)
+
+    @torch.no_grad()
+    def reset(self, model):
+        self.steps = 0
+        self.shadow = {k: v.detach().float().clone() for k, v in model.named_parameters()}
+
+    @torch.no_grad()
+    def update(self, model):
+        self.steps += 1
+        d = min(self.decay, (1.0 + self.steps) / (10.0 + self.steps))
+        for k, v in model.named_parameters():
+            self.shadow[k].mul_(d).add_(v.detach().float(), alpha=1.0 - d)
+
+    @contextmanager
+    def apply(self, model):
+        backup = {k: v.detach().clone() for k, v in model.named_parameters()}
+        with torch.no_grad():
+            for k, v in model.named_parameters():
+                v.copy_(self.shadow[k].to(dtype=v.dtype, device=v.device))
+        try:
+            yield
+        finally:
+            with torch.no_grad():
+                for k, v in model.named_parameters():
+                    v.copy_(backup[k])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", required=True, nargs="+")
@@ -62,9 +131,17 @@ def main():
     parser.add_argument("--quant-epochs", type=int, default=4, help="final epochs trained through the quantizer")
     parser.add_argument("--batch", type=int, default=1024)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--result-weight", type=float, default=0.5)
+    parser.add_argument("--value-weight", type=float, default=1.0,
+                        help="loss multiplier for value_loss relative to policy_loss")
     parser.add_argument("--hidden", type=int, default=256)
+    parser.add_argument("--dropout", type=float, default=0.0, help="value MLP dropout during FP training")
+    parser.add_argument("--ema-decay", type=float, default=0.0, help="EMA weight decay (0 disables EMA)")
+    parser.add_argument("--qat-lr-scale", type=float, default=0.12, help="QAT initial lr multiplier relative to --lr")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--d4-aug", action="store_true", help="random 8-fold D4 board symmetry augmentation during training")
+    parser.add_argument("--amp", action="store_true", help="use bfloat16 autocast on CUDA during non-QAT epochs")
     parser.add_argument("--limit", type=int, default=0, help="use only the first N samples (smoke runs)")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
@@ -78,10 +155,14 @@ def main():
         everything = everything[:args.limit]
     train = everything[data["split"][everything] == 0]
     held = everything[data["split"][everything] == 1]
-    model = LineNet(hidden=args.hidden).to(args.device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
-    steps = args.epochs * math.ceil(len(train) / args.batch)
+    model = LineNet(hidden=args.hidden, dropout=args.dropout).to(args.device)
+    ema = EmaWeights(model, args.ema_decay) if args.ema_decay > 0.0 else None
+    d4_tables = _build_d4_tables(int(data["board"].shape[-1]), args.device) if args.d4_aug else None
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    steps = max(1, (args.epochs - args.quant_epochs) * math.ceil(len(train) / args.batch))
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=args.lr, total_steps=steps, pct_start=0.05)
+    qat_optimizer = None
+    qat_schedule = None
     config = dict(vars(args), train_samples=len(train), validation_samples=len(held),
                   data_sha256={Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                                for path in args.data},
@@ -90,34 +171,101 @@ def main():
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     generator = torch.Generator(device=args.device).manual_seed(args.seed)
     started = time.time()
+    best_fp_score = float("inf")
+    best_fp_epoch = 0
+    best_fp_state = None
+    best_qat_score = float("inf")
+    best_qat_epoch = 0
+    best_qat_state = None
+    fp_epochs = max(0, args.epochs - args.quant_epochs)
     with open(out / "log.jsonl", "w", encoding="utf-8") as log:
         for epoch in range(args.epochs):
-            model.fake_quant = epoch >= args.epochs - args.quant_epochs
+            entering_qat = (epoch == fp_epochs and args.quant_epochs > 0)
+            if entering_qat:
+                if best_fp_state is not None:
+                    model.load_state_dict({k: v.to(args.device) for k, v in best_fp_state.items()})
+                    if ema is not None:
+                        ema.reset(model)
+                    print(f"loaded best FP checkpoint from epoch {best_fp_epoch} (val_score={best_fp_score:.5f}) for QAT", flush=True)
+                qat_lr = args.lr * args.qat_lr_scale
+                qat_optimizer = torch.optim.AdamW(model.parameters(), lr=qat_lr, weight_decay=args.weight_decay)
+                qat_steps = max(1, args.quant_epochs * math.ceil(len(train) / args.batch))
+                qat_schedule = torch.optim.lr_scheduler.CosineAnnealingLR(qat_optimizer, T_max=qat_steps, eta_min=args.lr * 0.005)
+            model.fake_quant = epoch >= fp_epochs
+            active_opt = qat_optimizer if model.fake_quant and qat_optimizer is not None else optimizer
+            active_sched = qat_schedule if model.fake_quant and qat_schedule is not None else schedule
+            use_amp = bool(args.amp and args.device.startswith("cuda") and not model.fake_quant)
             model.train()
             order = train[torch.randperm(len(train), device=args.device, generator=generator)]
             sums = [0.0, 0.0]
             for start in range(0, len(order), args.batch):
                 part = order[start:start + args.batch]
-                value_loss, policy_loss = losses(model, data, part, args.result_weight)[:2]
-                optimizer.zero_grad(set_to_none=True)
-                (value_loss + policy_loss).backward()
-                optimizer.step()
-                schedule.step()
+                active_opt.zero_grad(set_to_none=True)
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
+                    value_loss, policy_loss = losses(model, data, part, args.result_weight,
+                                                     d4_tables=d4_tables, generator=generator)[:2]
+                    total_loss = args.value_weight * value_loss + policy_loss
+                total_loss.backward()
+                active_opt.step()
+                active_sched.step()
+                if ema is not None:
+                    ema.update(model)
                 sums[0] += value_loss.item() * len(part)
                 sums[1] += policy_loss.item() * len(part)
             model.eval()
-            row = {"epoch": epoch + 1, "fake_quant": model.fake_quant,
+            if ema is not None:
+                with ema.apply(model):
+                    val_metrics = validate(model, data, held, args.result_weight, 4096)
+                    val_score = args.value_weight * val_metrics["value_loss"] + val_metrics["policy_loss"]
+                    is_best = False
+                    if not model.fake_quant:
+                        if val_score < best_fp_score:
+                            best_fp_score = val_score
+                            best_fp_epoch = epoch + 1
+                            best_fp_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                            is_best = True
+                    else:
+                        if val_score < best_qat_score:
+                            best_qat_score = val_score
+                            best_qat_epoch = epoch + 1
+                            best_qat_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                            is_best = True
+            else:
+                val_metrics = validate(model, data, held, args.result_weight, 4096)
+                val_score = args.value_weight * val_metrics["value_loss"] + val_metrics["policy_loss"]
+                is_best = False
+                if not model.fake_quant:
+                    if val_score < best_fp_score:
+                        best_fp_score = val_score
+                        best_fp_epoch = epoch + 1
+                        best_fp_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                        is_best = True
+                else:
+                    if val_score < best_qat_score:
+                        best_qat_score = val_score
+                        best_qat_epoch = epoch + 1
+                        best_qat_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                        is_best = True
+            row = {"epoch": epoch + 1, "fake_quant": model.fake_quant, "best": is_best,
                    "train_value_loss": round(sums[0] / len(train), 5),
                    "train_policy_loss": round(sums[1] / len(train), 5),
-                   **{"val_" + key: value for key, value in
-                      validate(model, data, held, args.result_weight, 4096).items()},
+                   **{"val_" + key: value for key, value in val_metrics.items()},
+                   "val_score": round(val_score, 5),
                    "seconds": round(time.time() - started, 1)}
             log.write(json.dumps(row) + "\n")
             log.flush()
             print(json.dumps(row), flush=True)
+    if best_qat_state is not None:
+        model.load_state_dict({k: v.to(args.device) for k, v in best_qat_state.items()})
+        print(f"selected best QAT checkpoint from epoch {best_qat_epoch} (val_score={best_qat_score:.5f})", flush=True)
+    elif best_fp_state is not None:
+        model.load_state_dict({k: v.to(args.device) for k, v in best_fp_state.items()})
+        print(f"selected best FP checkpoint from epoch {best_fp_epoch} (val_score={best_fp_score:.5f})", flush=True)
     model.eval()
     model.fake_quant = True
     final = validate(model, data, held, args.result_weight, 4096)
+    final["best_fp_epoch"] = best_fp_epoch
+    final["best_qat_epoch"] = best_qat_epoch
     (out / "final.json").write_text(json.dumps(final, indent=2) + "\n", encoding="utf-8")
     torch.save(model.state_dict(), out / "model.pt")
     export.write_npz(model.quantize(), out / "weights.npz")

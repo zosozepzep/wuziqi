@@ -81,7 +81,7 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
             }
             if (!rules_is_legal(position->rules, &position->board, move, side)) continue;
             attacks[count].move = move;
-            attacks[count++].score = position_move_order(position, move, side);
+            attacks[count++].score = position_move_order_fast(position, move, side);
         }
     qsort(attacks, (size_t)count, sizeof(Attack), attack_order);
     for (i = 0; i < count; ++i) {
@@ -92,7 +92,7 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
         int threats, counters;
         if (limited(search) || search->nodes >= search->node_cap) return VCF_UNKNOWN;
         ++search->budget->stats->vcf_attack_checks;
-        position_make(position, attack, side, &attack_undo);
+        position_make_vct(position, attack, side, &attack_undo);
         counters = position_wins(position, stone_other(side), enemy);
         threats = position_wins(position, side, wins);
         if (!counters && threats) {
@@ -105,7 +105,7 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
                  * format. Let ordinary search adjudicate the forced foul. */
                 status = VCF_UNKNOWN;
             } else {
-                position_make(position, defense, stone_other(side), &defense_undo);
+                position_make_vct(position, defense, stone_other(side), &defense_undo);
                 if (rules_after_move(position->rules, &position->board, defense) == GAME_ONGOING) {
                     memset(&child, 0, sizeof(child));
                     status = solve(search, side, depth - 1, &child);
@@ -116,10 +116,10 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
                         proof->length = child.length + 2;
                     }
                 }
-                position_unmake(position, &defense_undo);
+                position_unmake_vct(position, &defense_undo);
             }
         }
-        position_unmake(position, &attack_undo);
+        position_unmake_vct(position, &attack_undo);
         if (status == VCF_WIN) return VCF_WIN;
         if (status == VCF_UNKNOWN) unknown = 1;
     }
@@ -145,4 +145,138 @@ void vcf_search(SearchPosition *position, Stone side, SearchBudget *budget,
     result->status = solve(&search, side, depth, result);
     result->nodes = search.nodes;
     if (result->status != VCF_WIN) result->length = 0;
+}
+
+typedef struct {
+    SearchPosition *position;
+    SearchBudget *budget;
+    int nodes, node_cap;
+    uint64_t failed_keys[64];
+} QuickVcf;
+
+static int quick_vcf_solve(QuickVcf *qv, Stone side, int depth, int is_root,
+                           Move *out_move, int *out_length)
+{
+    SearchPosition *pos = qv->position;
+    Move wins[GOMOKU_MAX_CELLS], enemy[GOMOKU_MAX_CELLS];
+    Move attacks[GOMOKU_MAX_CELLS];
+    int own_count, enemy_count, count = 0, row, col, i;
+    int size = pos->board.size;
+    uint64_t key;
+    if (depth <= 0 || qv->nodes >= qv->node_cap || budget_check(qv->budget)) return 0;
+    ++qv->nodes;
+    own_count = position_wins(pos, side, wins);
+    if (own_count) {
+        for (i = 0; i < own_count; ++i) {
+            if (rules_is_legal(pos->rules, &pos->board, wins[i], side)) {
+                if (out_move) *out_move = wins[i];
+                if (out_length) *out_length = 1;
+                return 1;
+            }
+        }
+    }
+    enemy_count = position_wins(pos, stone_other(side), enemy);
+    if (enemy_count > 1) return 0;
+    key = position_key(pos, side);
+    if (!is_root && qv->failed_keys[(key >> 6) & 63u] == key) return 0;
+
+    if (enemy_count == 1) {
+        Move m = enemy[0];
+        if (pos->board.cells[m.row][m.col] == STONE_EMPTY &&
+            (!pos->fast_threats || !pos->rules->may_create_threat ||
+             pos->rules->may_create_threat(&pos->board, m, side, pos->rules->context)) &&
+            rules_is_legal(pos->rules, &pos->board, m, side)) {
+            attacks[count++] = m;
+        }
+    } else if (pos->use_nn && pos->incremental) {
+        /* 全程用 O(1) nn_cell_flags + 5x5 neighbors 瞬间筛出所有冲四点，并优先活四/双四。 */
+        unsigned four_bit = (side == STONE_BLACK) ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
+        int priority_end = 0;
+        for (row = 0; row < size; ++row) {
+            const unsigned short *nb_row = pos->neighbors + row * GOMOKU_MAX_SIZE;
+            for (col = 0; col < size; ++col) {
+                Move m;
+                if (!nb_row[col] || pos->board.cells[row][col] != STONE_EMPTY) continue;
+                m.row = row; m.col = col;
+                if (!(nn_cell_flags(&pos->nn, m) & four_bit)) continue;
+                if (!rules_is_legal(pos->rules, &pos->board, m, side)) continue;
+                if (nn_cell_has_two_four_points(&pos->nn, m, side)) {
+                    attacks[count] = attacks[priority_end];
+                    attacks[priority_end++] = m;
+                    ++count;
+                } else {
+                    attacks[count++] = m;
+                }
+            }
+        }
+        if (!count) return 0;
+        if (is_root) memset(qv->failed_keys, 0, sizeof(qv->failed_keys));
+    } else {
+        for (row = 0; row < size; ++row) {
+            for (col = 0; col < size; ++col) {
+                Move m = {row, col};
+                if (pos->board.cells[row][col] != STONE_EMPTY) continue;
+                if (pos->fast_threats && pos->rules->may_create_threat &&
+                    !pos->rules->may_create_threat(&pos->board, m, side, pos->rules->context))
+                    continue;
+                if (!rules_is_legal(pos->rules, &pos->board, m, side)) continue;
+                attacks[count++] = m;
+            }
+        }
+    }
+
+    for (i = 0; i < count; ++i) {
+        PositionUndo attack_undo, defense_undo;
+        Move attack = attacks[i];
+        int threats, counters, won = 0, child_len = 0;
+        if (qv->nodes >= qv->node_cap || budget_check(qv->budget)) return 0;
+        position_make_vct(pos, attack, side, &attack_undo);
+        counters = position_wins(pos, stone_other(side), enemy);
+        threats = position_wins(pos, side, wins);
+        if (!counters && threats) {
+            Move defense = representative_defense(pos, stone_other(side), wins, threats);
+            if (defense.row >= 0) {
+                if (threats > 1) {
+                    won = 1;
+                    child_len = 1;
+                } else if (!rules_is_legal(pos->rules, &pos->board, wins[0], stone_other(side))) {
+                    won = 1;
+                    child_len = 1;
+                } else {
+                    position_make_vct(pos, defense, stone_other(side), &defense_undo);
+                    if (rules_after_move(pos->rules, &pos->board, defense) == GAME_ONGOING) {
+                        won = quick_vcf_solve(qv, side, depth - 1, 0, NULL, &child_len);
+                    }
+                    position_unmake_vct(pos, &defense_undo);
+                }
+            }
+        }
+        position_unmake_vct(pos, &attack_undo);
+        if (won) {
+            if (out_move) *out_move = attack;
+            if (out_length) *out_length = child_len + 2;
+            return 1;
+        }
+    }
+    if (!is_root) qv->failed_keys[(key >> 6) & 63u] = key;
+    return 0;
+}
+
+int vcf_quick_win(SearchPosition *position, Stone side, SearchBudget *budget,
+                  int max_depth, int node_cap, Move *out_move, int *out_length)
+{
+    QuickVcf qv;
+    if (max_depth <= 0 || node_cap <= 0 || !position->cache_wins) return 0;
+    if (!(position->rules->capabilities & (RULES_LOCAL_LINES | RULES_STABLE_WIN_POINTS))) return 0;
+    qv.position = position;
+    qv.budget = budget;
+    qv.nodes = 0;
+    qv.node_cap = node_cap;
+    if (!position->use_nn) memset(qv.failed_keys, 0, sizeof(qv.failed_keys));
+    if (quick_vcf_solve(&qv, side, max_depth, 1, out_move, out_length)) {
+        budget->stats->vcf_nodes += (uint64_t)qv.nodes;
+        return 1;
+    }
+    budget->stats->vcf_nodes += (uint64_t)qv.nodes;
+    return 0;
 }

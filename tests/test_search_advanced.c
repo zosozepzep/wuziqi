@@ -1,6 +1,7 @@
 #include "gomoku/ai.h"
 #include "gomoku/line_rules.h"
 #include "gomoku/course_rules.h"
+#include "opening_book.h"
 #include "position.h"
 #include "transposition.h"
 #include "search_internal.h"
@@ -59,21 +60,24 @@ static void test_incremental(void)
 static void test_transposition(void)
 {
     TranspositionTable table;
-    const TTEntry *entry;
+    TTEntry entry;
     tt_init(&table, 1);
     CHECK(table.count > 0);
     tt_store(&table, 123, 4, 2, 5, AI_MATE_SCORE - 8, TT_EXACT, at(3,4));
-    entry = tt_lookup(&table, 123);
-    CHECK(entry && entry->depth == 4 && entry->extensions == 2);
-    CHECK(tt_score(entry, 2) == AI_MATE_SCORE - 5);
-    CHECK(!tt_lookup(&table, 123 + table.count));
+    CHECK(tt_probe(&table, 123, &entry) && entry.depth == 4 && entry.extensions == 2);
+    CHECK(tt_score(&entry, 2) == AI_MATE_SCORE - 5);
+    CHECK(!tt_probe(&table, 123 + table.count, &entry));
     tt_store(&table, 123, 4, 1, 5, -AI_MATE_SCORE + 8, TT_LOWER, at(4,3));
-    entry = tt_lookup(&table, 123);
-    CHECK(entry && entry->bound == TT_LOWER && entry->extensions == 1);
-    CHECK(tt_score(entry, 2) == -AI_MATE_SCORE + 5);
+    CHECK(tt_probe(&table, 123, &entry) && entry.bound == TT_LOWER && entry.extensions == 1);
+    CHECK(tt_score(&entry, 2) == -AI_MATE_SCORE + 5);
     tt_store(&table, 123 + table.count, 5, 2, 0, 42, TT_UPPER, at(1,2));
-    CHECK(!tt_lookup(&table, 123));
-    CHECK(tt_lookup(&table, 123 + table.count)->score == 42);
+    /* 2-slot bucket keeps both 123 (demoted to slot 1) and the deeper colliding key (slot 0). */
+    CHECK(tt_probe(&table, 123, &entry));
+    CHECK(tt_probe(&table, 123 + table.count, &entry) && entry.score == 42);
+    /* A third deeper colliding key evicts the shallowest entry in the bucket. */
+    tt_store(&table, 123 + 2 * table.count, 6, 2, 0, 99, TT_EXACT, at(2,3));
+    CHECK(!tt_probe(&table, 123, &entry));
+    CHECK(tt_probe(&table, 123 + 2 * table.count, &entry) && entry.score == 99);
     tt_destroy(&table);
 }
 
@@ -237,9 +241,12 @@ static void test_verification_edge_cases(void)
     CHECK(move_equal(r.move, only) && r.score > AI_MATE_SCORE / 2 && r.verify_rejections == 0);
     tt_init(&table, 1);
     tt_store(&table, 77, 3, 0, 0, 5, TT_EXACT, at(1,1));
-    CHECK(tt_lookup(&table, 77));
-    tt_clear(&table);
-    CHECK(!tt_lookup(&table, 77) && table.count > 0);
+    {
+        TTEntry probe_e;
+        CHECK(tt_probe(&table, 77, &probe_e));
+        tt_clear(&table);
+        CHECK(!tt_probe(&table, 77, &probe_e) && table.count > 0);
+    }
     tt_destroy(&table);
 }
 
@@ -366,6 +373,16 @@ static void test_network_search(void)
     position_init(&position, &board, &course, &weights, 1, 1, &stats);
     position_enable_nn(&position);
     i = position_evaluate(&position, STONE_WHITE);
+    /* Lightweight VCT make/unmake must restore full NN state bit-for-bit. */
+    {
+        PositionUndo u1, u2;
+        position_make_vct(&position, at(6, 8), STONE_WHITE, &u1);
+        position_make_vct(&position, at(8, 7), STONE_BLACK, &u2);
+        position_unmake_vct(&position, &u2);
+        position_unmake_vct(&position, &u1);
+        CHECK(position_evaluate(&position, STONE_WHITE) == i);
+        CHECK(position.hash == position_full_hash(&position.board));
+    }
     position_make(&position, at(6,8), STONE_WHITE, &undo);
     {
         SearchPosition fresh;
@@ -450,8 +467,92 @@ static void test_forcing_search_at_the_root(void)
     CHECK(rules_is_legal(rules_freestyle(), &board, r.move, STONE_BLACK));
 }
 
+static void test_modern_search(void)
+{
+    CourseRuleConfig config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet course = rules_course2025(&config);
+    SearchLimits limits = ai_default_limits();
+    SearchResult r1, r2;
+    Board board;
+    int i;
+    board_init(&board, 15);
+    board_place(&board, at(7,7), STONE_BLACK);
+    board_place(&board, at(8,8), STONE_WHITE);
+    board_place(&board, at(7,8), STONE_BLACK);
+    board_place(&board, at(6,7), STONE_WHITE);
+    limits.use_modern_search = 2;
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &r1) == AI_INVALID_ARGUMENT);
+    limits.use_modern_search = 1;
+    limits.use_nn = 1;
+    limits.max_depth = 8;
+    limits.tt_mb = 4;
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &r1) == AI_OK);
+    CHECK(rules_is_legal(&course, &board, r1.move, STONE_BLACK));
+    CHECK(r1.completed_depth == 8 && r1.tt_bytes > 0);
+    /* Second move reuses the persistent TT and stays legal across turns. */
+    board_place(&board, r1.move, STONE_BLACK);
+    CHECK(ai_choose_move(&board, STONE_WHITE, &course, &limits, NULL, &r2) == AI_OK);
+    CHECK(rules_is_legal(&course, &board, r2.move, STONE_WHITE));
+    CHECK(r2.completed_depth == 8 && r2.tt_hits > 0);
+    /* Immediate win and forced block still work with modern search enabled. */
+    board_init(&board, 15);
+    for (i = 0; i < 4; ++i) {
+        board_place(&board, at(7, 5 + i), STONE_WHITE);
+        board_place(&board, at(3 + 2 * i, 1), STONE_BLACK);
+    }
+    board_place(&board, at(7, 4), STONE_BLACK);
+    CHECK(ai_choose_move(&board, STONE_WHITE, &course, &limits, NULL, &r1) == AI_OK);
+    CHECK(move_equal(r1.move, at(7, 9)) && r1.score > AI_MATE_SCORE / 2);
+    board_place(&board, at(12, 12), STONE_WHITE);
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &r2) == AI_OK);
+    CHECK(move_equal(r2.move, at(7, 9)));
+    /* Lazy SMP multi-threaded search (4 threads) runs cleanly and returns a legal move. */
+    board_init(&board, 15);
+    board_place(&board, at(7,7), STONE_BLACK);
+    board_place(&board, at(8,8), STONE_WHITE);
+    board_place(&board, at(7,8), STONE_BLACK);
+    board_place(&board, at(6,7), STONE_WHITE);
+    board_place(&board, at(8,7), STONE_BLACK);
+    board_place(&board, at(6,8), STONE_WHITE);
+    limits.threads = 4;
+    limits.max_depth = 8;
+    limits.tt_mb = 8;
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &r1) == AI_OK);
+    CHECK(rules_is_legal(&course, &board, r1.move, STONE_BLACK));
+    CHECK(r1.completed_depth == 8 && r1.nodes > 0);
+    limits.threads = 17;
+    CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &r1) == AI_INVALID_ARGUMENT);
+}
+
+static void test_opening_book(void)
+{
+    RuleSet course = rules_course2025(NULL);
+    Board b1, b2;
+    Move m1, m2;
+    CHECK(opening_book_size() > 500);
+    /* Empty board -> centre H8 (7, 7). */
+    board_init(&b1, 15);
+    CHECK(opening_book_lookup(&b1, STONE_BLACK, &course, &m1));
+    CHECK(move_equal(m1, at(7, 7)));
+    /* Classic Renju 3-stone opening + 90-deg rotation must both match legally and symmetrically. */
+    board_place(&b1, at(7, 7), STONE_BLACK);
+    board_place(&b1, at(6, 7), STONE_WHITE);
+    board_place(&b1, at(6, 8), STONE_BLACK);
+    CHECK(opening_book_lookup(&b1, STONE_WHITE, &course, &m1));
+    CHECK(rules_is_legal(&course, &b1, m1, STONE_WHITE));
+    board_init(&b2, 15);
+    board_place(&b2, at(7, 7), STONE_BLACK);
+    board_place(&b2, at(7, 8), STONE_WHITE);
+    board_place(&b2, at(8, 8), STONE_BLACK);
+    CHECK(opening_book_lookup(&b2, STONE_WHITE, &course, &m2));
+    CHECK(rules_is_legal(&course, &b2, m2, STONE_WHITE));
+    CHECK(m2.row == m1.col && m2.col == 14 - m1.row);
+}
+
 int main(void)
 {
+    test_opening_book();
+    test_modern_search();
     test_forcing_search_at_the_root();
     test_network_search();
     test_incremental();

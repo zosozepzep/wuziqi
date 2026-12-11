@@ -1,0 +1,49 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "seed": 61501,
+  "openings": "data/openings/course-balanced-v07.json",
+  "pairs": 50,
+  "depth": 32,
+  "time_ms": 1000,
+  "nodes": 0,
+  "hard_timeout_ms": 2500,
+  "engines": {
+    "a": {
+      "name": "stage15-seldepth-lmr-best-4t",
+      "command": [
+        "build/gomoku.exe",
+        "--eval",
+        "nn",
+        "--modern-search",
+        "1",
+        "--threads",
+        "4",
+        "--tt-mb",
+        "64"
+      ]
+    },
+    "b": {
+      "name": "Yixin2017",
+      "protocol": "yixin",
+      "command": [
+        "enemy/yixin2017/app/engine.exe"
+      ],
+      "cwd": "enemy/yixin2017/app",
+      "assets": [
+        "config.c",
+        "base.dat"
+      ],
+      "options": {
+        "thread_num": 1,
+        "hash_size": 524288
+      }
+    }
+  },
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "draw_white_wins": true
+}

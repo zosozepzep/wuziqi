@@ -18,23 +18,26 @@ static void usage(FILE *output)
         "  --center-first 0|1             (course2025 only; default: 1)\n"
         "  --white-opening any|upper|lower (course2025 only; default: any)\n"
         "  --draw-rule white|draw         (course2025 only; default: white, a full board counts for white)\n"
-        "  --depth 1..12                  (default: 6; course default: 12, so the time budget decides)\n"
+        "  --depth 1..32                  (default: 6; course default: 32, so the time budget decides)\n"
         "  --time-ms N                    (default: 1000; course default: 2500; 0 disables)\n"
         "  --nodes N                      (default: 0, unlimited)\n"
         "  --candidates 0..361            (default: 16; 0 = all nearby)\n"
-        "  --tt-mb 0..256                 (default: 4; 0 disables cache)\n"
+        "  --tt-mb 0..1024                (default: 4; course default: 64; 0 disables cache)\n"
         "  --ordering 0|1                 (default: 1)\n"
         "  --incremental 0|1              (default: 1)\n"
         "  --fast-threats 0|1             (default: 1; exact queries and VCF filter)\n"
         "  --window-ordering 0|1          (default: 1; 0 = v0.5.2 contiguous-run move ordering)\n"
         "  --keep-fours 0|1               (default: 1; four-making moves ignore --candidates)\n"
         "  --verify-wins 0|1              (default: 1; check winning scores against an opponent VCF)\n"
+        "  --modern-search 0|1            (default: 0; course default: 1 = PVS/LMR/aspiration/persistent TT)\n"
+        "  --threads 1..16                (default: 1; course default: 4 = Lazy SMP + parallel deep DF-PN)\n"
         "  --eval classic|nn              (default: classic; course default: nn = embedded line-pattern network)\n"
         "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
         "  --stats 0|1                    (default: 1; course default: 0 = no per-move search statistics on stderr)\n"
         "  --vct-depth 0..12              (default: 0; forcing search with fours and open threes at the root)\n"
         "  --vct-nodes N                  (default: 10000; node cap of each forcing search)\n"
+        "  --book PATH                    (optional external .gbook binary opening book)\n"
         "  --version\n"
         "  --help\n"
         "course/pvp: 15x15, A1..O15; other adapters: row column, starting at 1.\n"
@@ -60,7 +63,7 @@ static int number(const char *text, uint64_t maximum, uint64_t *value)
 int main(int argc, char **argv)
 {
     int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0, explicit_depth = 0;
-    int explicit_eval = 0;
+    int explicit_eval = 0, explicit_tt = 0, explicit_modern = 0, explicit_threads = 0;
     int show_stats = 1, explicit_stats = 0;
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
@@ -118,17 +121,23 @@ int main(int argc, char **argv)
             if (!number(value, GOMOKU_MAX_CELLS, &parsed)) goto bad;
             limits.max_candidates = (int)parsed;
         } else if (strcmp(option, "--tt-mb") == 0) {
-            if (!number(value, 256, &parsed)) goto bad;
+            if (!number(value, 1024, &parsed)) goto bad;
             limits.tt_mb = (int)parsed;
+            explicit_tt = 1;
+        } else if (strcmp(option, "--threads") == 0) {
+            if (!number(value, 16, &parsed) || parsed == 0) goto bad;
+            limits.threads = (int)parsed;
+            explicit_threads = 1;
         } else if (strcmp(option, "--ordering") == 0 || strcmp(option, "--incremental") == 0 || strcmp(option, "--fast-threats") == 0 ||
                    strcmp(option, "--window-ordering") == 0 || strcmp(option, "--keep-fours") == 0 ||
-                   strcmp(option, "--verify-wins") == 0) {
+                   strcmp(option, "--verify-wins") == 0 || strcmp(option, "--modern-search") == 0) {
             if (!number(value, 1, &parsed)) goto bad;
             if (strcmp(option, "--ordering") == 0) limits.use_ordering = (int)parsed;
             else if (strcmp(option, "--window-ordering") == 0) limits.use_window_ordering = (int)parsed;
             else if (strcmp(option, "--keep-fours") == 0) limits.keep_fours = (int)parsed;
             else if (strcmp(option, "--verify-wins") == 0) limits.verify_wins = (int)parsed;
             else if (strcmp(option, "--incremental") == 0) limits.use_incremental = (int)parsed;
+            else if (strcmp(option, "--modern-search") == 0) { limits.use_modern_search = (int)parsed; explicit_modern = 1; }
             else limits.use_fast_threats = (int)parsed;
         } else if (strcmp(option, "--eval") == 0) {
             if (strcmp(value, "classic") && strcmp(value, "nn")) goto bad;
@@ -138,6 +147,11 @@ int main(int argc, char **argv)
             if (!number(value, 1, &parsed)) goto bad;
             show_stats = (int)parsed;
             explicit_stats = 1;
+        } else if (strcmp(option, "--book") == 0) {
+            if (!ai_load_opening_book(value)) {
+                fprintf(stderr, "Failed to load opening book: %s\n", value);
+                return 2;
+            }
         } else if (strcmp(option, "--vct-depth") == 0) {
             if (!number(value, AI_MAX_VCF_DEPTH, &parsed)) goto bad;
             limits.vct_depth = (int)parsed;
@@ -175,6 +189,9 @@ bad:
     if (!strcmp(mode, "course") && !explicit_time) limits.time_limit_ms = 2500;
     /* Course play is always timed: let the clock, not a shallow depth cap, end the search. */
     if (!strcmp(mode, "course") && !explicit_depth) limits.max_depth = AI_MAX_DEPTH;
+    if (!strcmp(mode, "course") && !explicit_tt) limits.tt_mb = 64;
+    if (!strcmp(mode, "course") && !explicit_modern) limits.use_modern_search = 1;
+    if (!strcmp(mode, "course") && !explicit_threads) limits.threads = 4;
     /* The network passed the final gate against the classic evaluation (docs/VALIDATION_V07.md). */
     if (!strcmp(mode, "course") && !explicit_eval) limits.use_nn = 1;
     /* At the board the operator reads the move off the screen; search statistics only get in the way. */

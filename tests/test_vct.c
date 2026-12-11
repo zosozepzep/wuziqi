@@ -189,6 +189,20 @@ static void test_forbidden_double_three(void)
     }
 }
 
+static void test_intersection_pruning_fast(void)
+{
+    Board board;
+    VcfResult proof;
+    /* Disjoint double open-three: after (7,7), the two threats share no common block,
+     * so intersection pruning solves it in minimal nodes without expanding all 6 blocks. */
+    setup(&board, double_three, 8);
+    proof = solve(&board, STONE_WHITE, rules_freestyle(), 4, 100000, 0);
+    CHECK(proof.status == VCF_WIN);
+    CHECK(move_equal(proof.line[0], at(7,7)));
+    CHECK(proof.nodes <= 25);
+    check_line(&board, STONE_WHITE, rules_freestyle(), &proof);
+}
+
 int main(void)
 {
     test_open_three_shape();
@@ -197,6 +211,7 @@ int main(void)
     test_four_three();
     test_defender_counter_threats();
     test_forbidden_double_three();
+    test_intersection_pruning_fast();
     puts("vct tests passed");
     return 0;
 }

@@ -1,0 +1,482 @@
+{
+  "schema_version": 1,
+  "size": 15,
+  "rules": "course2025",
+  "rules_version": 1,
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "split": "renju26",
+  "seed": 26,
+  "openings": [
+    {
+      "id": "renju26-direct-01",
+      "family": "7700dabd25e504a97512",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          5,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-02",
+      "family": "63b043462121a8ee804b",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-03",
+      "family": "a0fbfff41bd2d04fac41",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          5,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-04",
+      "family": "c7fd9538b6c76587a397",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          6,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-05",
+      "family": "34382514fd4627d4f969",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          6,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-06",
+      "family": "307b8af7d5747659fa86",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-07",
+      "family": "91eba943f082a68a0ccf",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          7,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-08",
+      "family": "4f954340c42e24a24b6a",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-09",
+      "family": "f6eba7e60f4cacafa963",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-10",
+      "family": "6e9575366d5d756c72f0",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-11",
+      "family": "09ffd5ffbefb8da35065",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          9,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-12",
+      "family": "064897ee10537fe0764f",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          9,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-direct-13",
+      "family": "bf16d8289141b28cea93",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          7
+        ],
+        [
+          9,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-01",
+      "family": "7754d78474f509a2694f",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          5,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-02",
+      "family": "c0cc99335447ad6305aa",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          5,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-03",
+      "family": "2004319a1f7ccb6efcbf",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          5,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-04",
+      "family": "d3c047bd439a8a7d8df5",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          5,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-05",
+      "family": "9eaf162f4827be416dca",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          5,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-06",
+      "family": "6ba7afd5585277762006",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          6,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-07",
+      "family": "8f85bf3bcd6d95a624c0",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          6,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-08",
+      "family": "7546d2ee8f9ba2a21024",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          6,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-09",
+      "family": "7f40a4221d5660599fac",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-10",
+      "family": "7ca007322a626d7773b6",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          7,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-11",
+      "family": "ff9f5bb3d7d817a704b3",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          8,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-12",
+      "family": "fb146b70215260c98b81",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          8,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "renju26-indirect-13",
+      "family": "1b6effc4b24b65be6e39",
+      "moves": [
+        [
+          7,
+          7
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          9,
+          5
+        ]
+      ]
+    }
+  ]
+}

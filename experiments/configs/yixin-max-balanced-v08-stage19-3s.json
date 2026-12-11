@@ -1,0 +1,50 @@
+{
+  "root": "../..",
+  "size": 15,
+  "rules": "course2025",
+  "seed": 8,
+  "openings": "data/openings/course-balanced-v08.json",
+  "pairs": 25,
+  "depth": 32,
+  "time_ms": 3000,
+  "nodes": 0,
+  "hard_timeout_ms": 5000,
+  "engines": {
+    "a": {
+      "name": "stage19-mix192-lazy-pgo-4t-3s-256mb",
+      "command": [
+        "build-avx512-pgo/gomoku.exe",
+        "--eval",
+        "nn",
+        "--modern-search",
+        "1",
+        "--threads",
+        "4",
+        "--tt-mb",
+        "256"
+      ]
+    },
+    "b": {
+      "name": "Yixin2017-4t-book-3s",
+      "protocol": "yixin",
+      "command": [
+        "enemy/yixin2017/app/engine.exe"
+      ],
+      "cwd": "enemy/yixin2017/app",
+      "assets": [
+        "config.c",
+        "base.dat"
+      ],
+      "options": {
+        "thread_num": 4,
+        "hash_size": 524288,
+        "usedatabase": 1
+      }
+    }
+  },
+  "rules_options": {
+    "center_first": true,
+    "white_opening": "any"
+  },
+  "draw_white_wins": true
+}

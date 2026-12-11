@@ -141,7 +141,7 @@ class ProtocolTests(unittest.TestCase):
     def test_reject_invalid_options(self):
         for options in [("--size", "20"), ("--depth", "0"), ("--nodes", "-1"),
                         ("--time-ms", "18446744073709551616"), ("--rules", "renju"),
-                        ("--mode", "bad"), ("--size",), ("--tt-mb", "257"),
+                        ("--mode", "bad"), ("--size",), ("--tt-mb", "1025"),
                         ("--ordering", "2"), ("--vcf-depth", "13"), ("--vcf-nodes", "-1"), ("--vct-depth", "13"), ("--vct-nodes", "0"), ("--fast-threats", "2")]:
             result = run_game("", *options)
             self.assertEqual(result.returncode, 2, options)

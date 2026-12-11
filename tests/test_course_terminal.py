@@ -38,13 +38,14 @@ class CourseTerminalTests(unittest.TestCase):
 
     def test_course_default_depth_uses_the_time_budget(self):
         # Without --depth the search must not stop at a shallow fixed depth
-        # and leave most of the per-move budget unused.
-        result = subprocess.run([EXECUTABLE, "--mode", "course", "--time-ms", "2000", "--stats", "1"], input="H8\nquit\n",
+        # and leave most of the per-move budget unused (use an off-book move A1).
+        result = subprocess.run([EXECUTABLE, "--mode", "course", "--time-ms", "2000", "--stats", "1"],
+                                input="H8\nA1\nquit\n",
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("stop=time", result.stderr)
         self.assertNotIn("stop=depth", result.stderr)
-        self.assertIn("course default: 12", subprocess.run([EXECUTABLE, "--help"], capture_output=True, text=True).stdout)
+        self.assertIn("course default: 32", subprocess.run([EXECUTABLE, "--help"], capture_output=True, text=True).stdout)
 
     def test_search_statistics_are_hidden_unless_asked_for(self):
         # Moves are relayed by hand at the tournament: the screen shows the move and the time, nothing else.

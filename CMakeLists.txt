@@ -1,14 +1,52 @@
 cmake_minimum_required(VERSION 3.16)
 project(gomoku_baseline VERSION 0.7.1 LANGUAGES C)
 
-set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+option(GOMOKU_ENABLE_AVX512 "Enable AVX-512BW + AVX-512 VNNI kernels (Zen 4/5, Ice Lake+)" OFF)
+option(GOMOKU_ENABLE_AVXVNNI "Enable 256-bit AVX2 + AVX-VNNI kernels (Intel 12th-14th Gen e.g. i9-14900HX, Core Ultra, Zen 5)" OFF)
+option(GOMOKU_ENABLE_LTO "Enable Link-Time Optimization (IPO/LTO) in Release builds" ON)
+set(GOMOKU_PGO "OFF" CACHE STRING "Profile-Guided Optimization mode: OFF, GENERATE, or USE")
+set_property(CACHE GOMOKU_PGO PROPERTY STRINGS OFF GENERATE USE)
+
 if(MSVC)
     add_compile_options(/W4 /utf-8)
+    if(GOMOKU_ENABLE_AVX512)
+        add_compile_options(/arch:AVX512)
+    else()
+        add_compile_options(/arch:AVX2)
+    endif()
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -Wshadow)
+    if(GOMOKU_ENABLE_AVX512)
+        add_compile_options(-mavx512f -mavx512bw -mavx512vl -mavx512vnni)
+    elseif(GOMOKU_ENABLE_AVXVNNI)
+        add_compile_options(-mavx2 -mavxvnni)
+    else()
+        add_compile_options(-mavx2)
+    endif()
+    if(WIN32)
+        add_compile_options(-Wa,-muse-unaligned-vector-move)
+    endif()
+    if(GOMOKU_PGO STREQUAL "GENERATE")
+        add_compile_options(-fprofile-generate=${CMAKE_BINARY_DIR}/pgo)
+        add_link_options(-fprofile-generate=${CMAKE_BINARY_DIR}/pgo)
+    elseif(GOMOKU_PGO STREQUAL "USE")
+        add_compile_options(-fprofile-use=${CMAKE_BINARY_DIR}/pgo -fprofile-correction -Wno-missing-profile)
+        add_link_options(-fprofile-use=${CMAKE_BINARY_DIR}/pgo)
+    endif()
+endif()
+
+if(GOMOKU_ENABLE_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT gomoku_ipo_supported OUTPUT gomoku_ipo_error)
+    if(gomoku_ipo_supported)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    else()
+        message(STATUS "IPO/LTO not supported: ${gomoku_ipo_error}")
+    endif()
 endif()
 
 add_library(gomoku_core src/core/board.c src/core/rules.c src/core/game.c)
@@ -20,8 +58,13 @@ target_link_libraries(gomoku_rules PUBLIC gomoku_core)
 # The AI depends only on the board and abstract rules, never a concrete ruleset
 # or an input/output adapter.
 add_library(gomoku_ai src/ai/evaluate.c src/ai/search.c src/ai/position.c
-    src/ai/transposition.c src/ai/vcf.c src/ai/vct.c src/ai/nn.c src/ai/nn_weights.c)
+    src/ai/transposition.c src/ai/vcf.c src/ai/vct.c src/ai/nn.c src/ai/nn_weights.c
+    src/ai/opening_book.c src/ai/external_book.c)
 target_link_libraries(gomoku_ai PUBLIC gomoku_core)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(gomoku_ai PUBLIC Threads::Threads)
+endif()
 
 add_library(gomoku_adapters
     src/adapters/common.c src/adapters/terminal.c src/adapters/text_protocol.c
@@ -87,7 +130,7 @@ if(BUILD_TESTING)
         add_test(NAME nn_python COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nn_python.py)
         add_test(NAME training_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_training_data.py)
         add_test(NAME nn_parity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nn_parity.py
-            $<TARGET_FILE:gomoku_nn_probe> ${CMAKE_CURRENT_SOURCE_DIR}/training/weights/gen1.npz)
+            $<TARGET_FILE:gomoku_nn_probe> ${CMAKE_CURRENT_SOURCE_DIR}/training/weights/mix192-p4-stage19-tuned.npz)
         set_tests_properties(rapfi_adapter PROPERTIES TIMEOUT 30)
         add_test(NAME threat_search_equivalence COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_threat_search.py $<TARGET_FILE:gomoku_probe>)

@@ -28,7 +28,11 @@ def main():
     parser.add_argument("--procs", type=int, default=8)
     parser.add_argument("--games", type=int, default=0, help="default: one game per opening")
     parser.add_argument("--mean-nodes", type=int, default=20000)
-    parser.add_argument("--engine", default=str(ROOT / "enemy/rapfi/pbrain-rapfi-windows-avx2.exe"))
+    parser.add_argument("--var-nodes", type=int, default=0, help="default: mean_nodes // 10")
+    parser.add_argument("--min-nodes", type=int, default=0, help="default: mean_nodes // 4")
+    parser.add_argument("--nodes-decay", type=float, default=1.0)
+    parser.add_argument("--hashsize", type=int, default=32)
+    parser.add_argument("--engine", default=str(ROOT / "enemy/rapfi/pbrain-rapfi-windows-avx512vnni.exe"))
     args = parser.parse_args()
     engine = Path(args.engine).resolve()
     out = Path(args.out).resolve()
@@ -49,10 +53,13 @@ def main():
         shard = out / f"shard-{index:02d}.txt"
         if shard.exists():
             sys.exit(f"{shard} exists; choose an empty output directory")
+        var_nodes = args.var_nodes if args.var_nodes > 0 else max(1, args.mean_nodes // 10)
+        min_nodes = args.min_nodes if args.min_nodes > 0 else max(1, args.mean_nodes // 4)
         command = [str(engine), "selfplay", "-n", str(count), "-o", str(shard), "--output-type", "txt",
                    "-r", "renju", "-s", "15", "--boardsize-min", "15", "--boardsize-max", "15",
-                   "--opening", str(book), "--mean-nodes", str(args.mean_nodes),
-                   "--var-nodes", str(args.mean_nodes // 10), "--min-nodes", str(args.mean_nodes // 4), "-q"]
+                   "--opening", str(book), "--hashsize", str(args.hashsize),
+                   "--mean-nodes", str(args.mean_nodes), "--var-nodes", str(var_nodes),
+                   "--min-nodes", str(min_nodes), "--nodes-decay", str(args.nodes_decay), "-q"]
         commands.append(command)
         log = open(out / f"log-{index:02d}.txt", "w")
         jobs.append((subprocess.Popen(command, cwd=engine.parent, stdout=log, stderr=subprocess.STDOUT), log))

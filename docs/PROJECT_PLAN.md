@@ -276,3 +276,106 @@ v0.2～v0.4 已完成并冻结评测基线；v0.5 已实现历史课程规则和
 下一版 v0.5.3 优先保证每层强制威胁不被普通候选数量限制裁掉，统一排序与评分中的跳四识别，并对普通搜索的必胜级结论进行战术复核。通过已保存败局及原有测试后，再用新开局对弈心和冻结基线评测。随后根据较早的防守漏招决定 VCT、时间分配或 PVS 的顺序。学习阶段仍未开始，今年正式要求公布后单独核对规则和协议差异。
 
 v0.5.3 已于 2026-12-06 冻结：窗口式走法排序、成四着法免截断、必胜级分数的对手 VCF 复核、着法生成提速，以及 2026 年规则适配（满盘计白方胜、3 秒判负、一盘两局）。对 v0.5.2 的验收到第三次才通过（400 局，53.5%，区间下界 0.5025），经过见 [v0.5.3 验证报告](VALIDATION_V053.md)。对弈心执白仍是 0 胜。下一步是网络评估（v0.6）和训练（v0.7），设计见 `docs/superpowers/specs/2026-12-05-nn-eval-rl-design.md`；用户已同意训练时用外部引擎标注局面。
+
+## 12. Stage 16 实测基线与 Stage 17+ 升级抓手（2026-12-10）
+
+### 12.1 当前 Stage 16 核心能力与实测基线
+
+- **网络与数据**：高速 128 维 4-phase Mix7 NNUE（共享底层 128 维 9 格线型特征 + 黑白独立双头 5×5 空间环卷积 Policy & `256->96->64->1` Value MLP），内置权重 `training/weights/mix128-p4-stage16.npz`（基于 211.9 万条 `hq1m + gen0 + early500k` 严格 D4 互斥数据训练，4 并发 100 局自测较旧权重 `mix128-p4-best` 净胜 **60-40 / +70 Elo**）。
+- **搜索升级**：威胁分级软 LMR（纯活三/非 PV 靠后闲冲四温和缩减）+ 非 PV 单防延伸配额节制 + TT-gated Hash ProbCut + Singular Extension & Multi-Cut + PV 截断负杀全展开验真（消灭 `+2398x` 幻觉分）+ 动态防守 VCT 预算；4 并发 100 局自测较 Stage 15 基线净胜 **64-36 / +100 Elo**。
+- **开局库**：内置 13,386 条 D4 对称静态开局库（`max_ply=10`），零外部文件依赖。
+- **对弈弈心 2017（1000ms，4 线程）实测战绩**：
+  - 对比单线程弈心（`--jobs 1` 独占 CPU，同 Stage 15 口径）：
+    - `course-balanced-v07`（100 局）：**66 胜 34 负（66.0%**，执黑 33/50、执白 33/50，3~4 手由 50.0% 提至 65.4%，`vct_rejections` 由 1,488 降至 43，1,391.7k NPS，0 超时）；
+    - `renju-26`（52 局）：**40 胜 12 负（76.9%**，执黑 23/26、执白 17/26，1,417.6k NPS，0 超时）。
+  - 对比满血 4 线程 + 开局库弈心（`thread_num=4, usedatabase=1`，`--jobs 2`）：
+    - `renju-26`（52 局）：**27 胜 25 负（51.9%**，执黑 20/26、执白 7/26，同核正面净胜）；
+    - `course-balanced-v08`（100 局未见过脱库均衡开局）：**58 胜 42 负（58.0%**，执黑 30/50、执白 28/50 双色通杀；3~4 手 29-17 / 63.0%，均深 12.25 / `seldepth` 33.0，开局库自然转置命中 34 次，0 假必胜 / 0 超时）。
+- **离线算力基础设施**：全部离线建库与产数据脚本（`training/build_book.py`、`gen_hq_openings.py`、`rapfi_selfplay.py`）已切换默认调用 `pbrain-rapfi-windows-avx512vnni.exe`，充分释放 Ryzen 7 9700X（Zen 5）原生 AVX-512 VNNI 算力。
+
+### 12.2 Stage 17 已实测落地成果（2026-12-10）
+
+- **纯 C11 底座 + 双轨 SIMD / LTO 编译开关**：
+  - 引擎全面升级至 **C11**（`<stdatomic.h>` relaxed 原子 TT、`CMakeLists.txt` 新增 `-DGOMOKU_ENABLE_LTO=ON` 与 `-DGOMOKU_ENABLE_AVX512=OFF` 双轨开关，默认 AVX2 保证笔记本通用兼容，台式机开启 `-DGOMOKU_ENABLE_AVX512=ON` 启用原生 AVX-512 VNNI 512-bit 推理核）；
+  - `build/`（AVX2+LTO）与 `build-avx512/`（AVX-512 VNNI+LTO）均通过零警告构建、**22/22 `ctest`** 及 **300/300 `nn_parity` bit-exact** 校验；500ms 4 线程 NPS：`1,541.8k -> 1,610.7k (AVX2+LTO, +4.5%) -> 1,720.5k (AVX-512 VNNI+LTO, +11.6%)`，`nn_inference` 纯推理耗时提速 **+43.5%**。
+- **外挂二进制开局库（`--book <file.gbook>`）与不对称多分支建库**：
+  - 新增 `src/ai/external_book.{h,c}`（`GBK1` 格式，16 字节/条升序 D4 规范表，O(log N) 二分查表 <0.1ms，未命中回退内置静态库）与 `training/build_asym_book.py`（16 进程 `avx512vnni` Rapfi + RTX 5070 GPU Policy Top-K，支持 `--resume-gbook`、`--focus-eval` 聚焦剪枝、10s 超时自愈）；
+  - 产出 `data/books/renju-asym.gbook`（`ply 14`，23,294 条，364 KB）与 `data/books/renju-asym-p20.gbook`（`ply 20`，**37,384 条**，584 KB，含 4,416 个 `PROVEN_WIN` 节点）。
+- **对满血 4 线程 + 开局库弈心 2017（`renju-26` 52 局，`--jobs 2`）实测战绩**（全部按严格公平口径核实）：
+  - Stage 16（13.4k 内置库，AVX2）：**27 胜 25 负（51.9%）**（执黑 20/26、执白 7/26）；
+  - Stage 17 `ply 14` 外挂库 + AVX-512 VNNI：**29 胜 23 负（55.8%）**（扣除 2 局弈心执白残局和棋误判后；开局库命中 170 次，最大 `ply 14`，1,533.9k NPS）；
+  - Stage 17 `ply 20` 外挂库 + AVX-512 VNNI（`experiments/results/yixin-max-renju26-stage17-p20/`）：**36 胜 16 负（69.2%，0 误判）**（执黑 **24/26 = 92.3%**、执白 **12/26 = 46.2%**；开局库命中 **260 次 / 场均 5.0 步 / 最大 `ply 20`**，搜索均深 11.40 / `seldepth` 30.41，1,437.2k NPS，0 超时）；
+  - Stage 17 `ply 20` 宽版 150k 外挂库 + 协议修复版（`data/books/renju-asym-p20-wide.gbook`，150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN` / 2,343 个实战修库种子，结果见 `experiments/results/yixin-max-renju26-stage17-p20-wide/`）：**37 胜 15 负（71.2%，95% CI `[59.6%, 82.7%]`，全程 0 `protocol_error`，`normal: 46 / resign: 6`）**，执黑 **24/26 = 92.3%**、执白 **13/26 = 50.0%（首次执白过半）**，开局库命中 **350 次（场均 6.73 步，最大 `ply 20`）**，耗时中位数仅 **2.8 ms**，搜索步 NPS **1,464.8k**。
+- **弈心 2017 对局协议公平性修复**：
+  - 修复 `tools/yixin_engine.py`、`tools/arena.py`、`tools/game_record.py`：精准处理弈心被抓禁绝杀时的 `MESSAGE pass` + `-1,31`（结算为 `termination="resign"` 判对手胜）以及残局 `MESSAGE It's a draw\n\n` 的尾随空行（仅跳过该单行空行，让棋局正常续下至 225 手满盘或五连终局，彻底杜绝把弈心执白逼和误判给我方）。
+
+### 12.3 Stage 18 夜间全自动流水线实测成果（2026-12-11）
+
+- **纯搜索与算杀升级（B1 + B3 + 3s 底座）**：
+  - `src/ai/vct.c` 落地精确相交防守域裁剪 + NN 快速标志过滤 + 19-bit DFPN 表（14.6MB）：241 深杀难局解出数 `185 -> 191`，超时未决 `-35%`，总耗时 `-35.2%`（提速 `+54.2%`）；
+  - `src/ai/search.c` 落地 B3 多核错峰 + `tt_prefetch` 软件预取 + `--tt-mb 1024` + 3s 自适应 DF-PN 攻防预算；`CMakeLists.txt` 新增 `-DGOMOKU_PGO=OFF|GENERATE|USE` 开关；
+  - 纯 B1+B3 4 线程 50 局消融 vs Stage 17：**26-24（52.0%，双色转正，`vct_nodes -31.9%`，`vcf_stops +40.4%` 且 0 假杀）**。
+- **408 万级数据扩容与重训（`mix128-p4-stage18.npz`）**：
+  - 16 进程 `avx512vnni` Rapfi 新生成 50,000 个严格 D4 互斥均衡开局并完成 50,000 局零冲突自博弈（`training/data/stage18_2m.npz`：**1,962,266 条样本**，黑白胜率 47.0%/53.0%），合并总语料达 **408.2 万条**；
+  - RTX 5070 40 轮训练（Best-FP epoch 6 -> Best-QAT epoch 35）产出 `training/weights/mix128-p4-stage18.npz` 并已正式晋级至 `src/ai/nn_weights.{h,c}`，双轨 `build/` 与 `build-avx512/` 均零警告编译且 **22/22 `ctest` + 300/300 `nn_parity` bit-exact 全通过**；
+  - **100 局自测消融**（Stage 18 vs Stage 16，同纯 B1+B3 代码，250ms 2t，`--jobs 4`）：**57 胜 43 负（57.0%，+50 Elo，黑白各净胜 +7 盘：执黑 24/50 vs 17/50，执白 33/50 vs 26/50）**；
+  - **100 局满血 4t+库弈心 `v08` 脱库战绩**（1000ms 4t，`--jobs 2`，全程 0 `protocol_error`，`normal: 85 / resign: 15`）：**57 胜 43 负（57.0%）**，执黑 31/50（62.0%）、执白 26/50（52.0%），3~4 手 28/46（60.9%），均深 **12.60（中位 13，+0.35 层）** / `seldepth` 33.06 / 1,380.4k NPS。
+- **关键瓶颈洞察**：128 维 `256->96->64->1` 网络在 408 万数据上于第 6 轮即达验证最优，表明数据量已不再是瓶颈，下一阶段冲刺脱库 65%+ 的核心抓手在于**网络容量扩容（192 维）+ 训练配方升级 + 推理引擎零损提速 + PGO 编译优化**。
+
+### 12.4 Stage 19 架构扩容、零损推理提速与中后期防守实测成果（2026-12-11）
+
+- **192 维双尺度空间卷积网络（`Mix192-P4-SP64`）与精调训练配方**：
+  - 将自研网络无损扩容至 `NN_DIM=192 / NN_VAL_IN=384 / NN_VAL_H1=128 / NN_VAL_H2=64 / NN_SPATIAL_DIM=64`（同时保持 `src/ai/nn.c` 与 `training/intref.py` 对 128/192 维双兼容）；
+  - 升级 `training/model.py` 与 `training/train.py` 新增 `--dropout`、`--ema-decay`、`--qat-lr-scale`，以 **12 轮 FP 完整余弦退火 + 4 轮精细 QAT**（`batch=2048, wd=1e-3, dropout=0.05, ema=0.999, qat_lr_scale=0.06`，RTX 5070 仅耗时 **35 分钟**）取代旧 40 轮早过拟合配方，彻底根除第 6 轮后空转过拟合；
+  - 408.2 万同验证集量化指标全面刷新历史最佳（`training/weights/mix192-p4-stage19-tuned.npz`，`Best-FP` 第 8 轮 → `Best-QAT` 第 13 轮）：`val_value_loss` 从 Stage 18 的 `0.35830` 暴降至 **`0.34952`（-0.00878）**，`val_policy_loss` 降至 **`1.66015`（-0.01287）**，`val_result_agreement` 升至 **`85.83%`**，综合 `val_score = 2.53395`（同架构实测较旧 40 轮配方提升 **+25 Elo**）。
+- **C11 零精度损失推理引擎大提速（`+28.6%` NPS，300/300 bit-exact）**：
+  - `src/ai/nn.{h,c}` 落地 3 项纯 SIMD / 架构提速：**① `int16` 寄存器累加 33 格 `acc_delta` + 中心格 SIMD**；**② 缓存激活态 `uint8_t cell_h[225][NN_DIM]` 消除 16× 重复 ReLU，并以 AVX-512 VNNI `vpdpbusd` 单指令 64 路直算 5×5 空间卷积**；**③ Value MLP 4 路寄存器并行展开**（AVX2 与 AVX-512 双轨同步受益）；
+  - `src/ai/position.{h,c}` 落地 **④ Lazy NN Update 延迟增量更新**（保持 `nn.raw` 实时更新以服务 VCT/VCF/威胁标志，将 192 维特征累加推迟至真正调用 `nn_evaluate` / `nn_policy` 时按栈刷脏，相邻 `make`/`unmake` O(1) 抵消，彻底免除所有 TT 截断、终局判胜与单防节点的双倍 L3 访存）；
+  - 新增两阶段 PGO 自动化构建工具 `tools/build_pgo.py`（采集 6 局真实平衡开局 500 万+ 热点节点）及 Intel 12~14 代专属 `-DGOMOKU_ENABLE_AVXVNNI=ON`（256 位 `vpdpbusd`）可选开关；4 线程 500ms NPS：台式机轨 `AVX-512 VNNI+LTO+PGO`（`build-avx512-pgo/`）达 **`1,605.6k NPS（+28.6%）`**，Intel 14 代轨 `AVX-VNNI+LTO+PGO`（`build-avxvnni-pgo/`）达 **`1,524.6k NPS（vs AVX2 PGO +8.7%）`**，通用轨 `AVX2+LTO+PGO`（`build-avx2-pgo/`）达 **`1,432.3k NPS（+12.7%）`**，全部零警告通过 **22/22 `ctest` + 300/300 bit-exact `nn_parity`**。
+- **8 并发五项式 SPRT 标定工具与中后期抗速杀修复**：
+  - 新建零依赖 `tools/sprt.py`（Fishtest 配对五项式 LLR，支持 `--offset` 互斥开局池，累计完成 4,500+ 局严格单项标定）：证伪了国际象棋式 `History Gravity`、`ContHist` 绝对/相对位移、`CorrHist`、激进 `depth>=3` IIR（LTC 250ms 1t 下 `-1.7 Elo`）、收紧 LMP 与非 PV 叶子 VCF 在我方强 5×5 NN Policy 底座上的净收益，严守“未过金线绝不留噪”工程纪律；
+  - 定位并修复 `src/ai/search.c` 中后期暴毙真 Bug：主线程防守 VCT 验毒驳回有毒新着时，**保留已验毒的 `safe_move` 兜底**（杜绝残余时间超时回退至 0 层 `unrefuted_fallback()` 盲着），重搜从第 5 层借热 TT 快速爬升，堵住 `rem <= 100ms` 切着裸奔洞（门槛降至 `25ms`），并在实战步时（`time_limit_ms >= 900ms`）中后期守势下动态加深防守 VCT（1s: `14→16 层 / 70k / 55ms`，3s: `16→18 层 / 140k / 110ms`）且缩短 3 号线程无效进攻 VCT 以早早协同防守。
+- **满血 4 线程 + 512MB Hash + 开局库弈心 2017 实测里程碑（1000ms 4t，`--jobs 2`，0 `protocol_error`）**：
+  - `course-balanced-v08` 100 局脱库战（Stage 18 `Mix128 PGO`）：**60 胜 40 负（60.0%**，执黑 32/50、执白 28/50，3~4 手 67.4%、5~6 手 53.7%，均深 12.71 / 1,482.4k NPS）；
+  - **`course-balanced-v08` 100 局脱库战（Stage 19 `Mix192` 精调 + Lazy NN + SIMD + 守势 VCT + PGO）**：**64 胜 36 负（64.0%，95% CI `[56.0%, 72.0%]`，等效领先 +100 Elo，`WW=18 / WL=28 / LL=4`，`normal: 77 / resign: 23`）**——**执黑 32/50（64.0%）、执白 32/50（64.0%）**，**中后盘 5~6 手胜率从 53.7% 暴涨 +13% 至 `66.7%`（36/54）**，均深刷新至 **12.94（中位 13）** / `seldepth` 33.58（最高 54） / **1,484.8k NPS**，防守验毒成功拦截毒着 86 次；
+  - **`renju-26` 52 局挂库战（Stage 19 `Mix192` 终极版 + `renju-asym-p20-wide.gbook` 15 万宽版库）**：**38 胜 14 负（73.1%，95% CI `[63.5%, 82.7%]`，等效领先 +174 Elo，`WW=12 / WL=14 / LL=0` 全程零双杀，`normal: 44 / resign: 8`）**——执黑 **23/26（88.5%）**、执白 **15/26（57.7%，首次执白逼近 6 成）**，耗时中位数仅 **8.0 ms**，搜索步均深 **11.70** / `seldepth` 32.79 / **1,543.4k NPS**；
+  - **`course-balanced-v08` 50 局 3s 实战步时脱库压测（3000ms 4t / 256MB TT，无外挂库）**：**28 胜 22 负（56.0%，`WW=5 / WL=18 / LL=2`，`normal: 37 / resign: 13`，0 超时）**——执黑 13/25（52.0%）、执白 **15/25（60.0%）**，均深飙升至 **15.35（中位 15）** / `seldepth` 38.29（最高 54） / **1,502.4k NPS**。
+
+### 12.5 后续可选演进方向（Stage 20+）
+
+#### 抓手一：外挂可扩展二进制开局库 + 不对称多分支建树（专攻 26 定式与常规开局）
+- **痛点诊断**：当前 13,386 条库因以随机分散局面的单线延伸为主，在 `renju-26` 中命中次数与 1,384 条时几乎持平（79 次 vs 81 次）；对手在第 4~5 手走出次优反击即脱库。
+- **架构底座**：保留内置轻量静态库，同时新增可选外挂二进制开局库 `--book <file.gbook>`（16 字节定长记录：`uint64_t canonical_hash` + `best_move` + `eval` + `flags(含 PROVEN_WIN)` + `ply`，有序 mmap/fread 二分查表；100 万条仅 ~16MB，加载 <5ms、查表 <0.01ms）。
+- **不对称多分支建树算法（Asymmetric Opening Tree）**：
+  - **己方层（OR 节点）**：仅存 1 个由 `avx512vnni` 高节点 Rapfi（80k~200k 节点）标定的最优着法，搜出确凿连杀则标记 `PROVEN_WIN`（局部终结）；
+  - **对手层（AND 节点）**：利用 Multi-PV 提取对手 Top-3~Top-6 最强反击着法（并纳入满血 4 线程弈心 2017 的实战首选走法），全部展开；
+  - 优先用 3~5 万条不对称树将 26 定式有效覆盖深度从 4~5 手拉深至 **10~14 手**，目标将对满血 4 线程弈心 `renju-26` 胜率推向 **65%~75%+**。
+- **对抗式靶向修库（Book Learning）与开源棋谱种子**：
+  - 自动提取对满血弈心 2017 败局中前 16 手的失误分叉点，用高节点 Rapfi 算清反制线回灌入库；
+  - 扩展到 20 万~100 万条时，采用支持断点续跑的 Drop-out Expansion 优先级扩展器（16 进程满载），可导入公开免费 RenjuNet / RIF 人类大赛棋谱作为早期变化种子，但**所有走法必须经 Rapfi 校核过滤**后方可入库（严禁写入任何 held-out 测试开局家族）。
+
+#### 抓手二：C 推理层 AVX-512 VNNI 硬件加速（无损提速 NPS 20%~40%）
+- **思路**：当前 `src/ai/nn.c` 仅手写了 `__AVX2__` 加速路径；目标机器 Ryzen 7 9700X（Zen 5）原生全速支持 AVX-512 与 AVX-512 VNNI（512-bit 寄存器一次处理 32 个 `int16` 或 64 个 `int8`）。
+- **实施**：在 `src/ai/nn.c` 中为 `nn_update`（128 维 `cell_sum` + `acc` 增量更新）、`nn_evaluate`（`256->96->64->1` MLP 矩阵乘）及 `nn_policy`（5×5 空间环卷积）新增 `#ifdef __AVX512BW__` / `__AVX512VNNI__` 路径（保留 AVX2 与标量回退），通过 `nn_parity` 300 局面 bit-exact 校验。
+- **预期**：纯工程零精度损失，将 4 线程 NPS 从 ~1,400k 推向 **1,700k~1,900k+**，直接换取全局 +0.4~0.6 层搜索深度。
+
+#### 抓手三：全火力 `avx512vnni` 数据蒸馏与自研网络扩容（攻克脱库硬实力）
+- **定位边界**：不直接加载/打包外部引擎权重（保持 100% 自研合规与高 NPS）；借鉴 Rapfi 的核心思想，在数据规模与自研架构上做匹配升级：
+  - 利用 `avx512vnni` 16 进程满载，将数据规模从 212 万条推向 **400 万~600 万条**（高节点早期均衡局 + 中后盘高对抗实战败局复盘采样 + 满盘/近残局样本），突破当前 200 万条数据在第 9 轮即触发过拟合的瓶颈；
+  - 在数据量翻倍后，消融评估：
+    1. **黑白独立底层特征表**（或 128 维 -> 192 维双头特征，需配合 AVX-512 VNNI 保住 NPS 不掉）；
+    2. **更精准的策略分布蒸馏（Soft Policy / KL Loss）**：相比当前单着 one-hot Cross-Entropy，利用 Rapfi Top-K 候选分值做软标签蒸馏，提升中盘前 3 着排序与剪枝效率。
+
+#### 抓手四：纯搜索与 3s 实战基本功升级（不依赖外挂库与网络扩容）
+- **多核并发测试规范**：消融初筛使用 `tools/arena.py --jobs 4`（2 线程快棋）或 `--jobs 2`（4 线程 vs 4 线程，峰值刚好 8 物理核）；关键里程碑验收保持 `--jobs 1` 独占 CPU，确保同口径零抖动。
+- **Phase A — 高性价比立即可落地项（Stage 18 搜索基本功包）**：
+  1. **3s 自适应 DF-PN 算杀预算**：解除当前针对 1s 快棋写死的 `depth=18 / 1.5M / <=280ms` 上限，改为随 `time_limit_ms` 动态缩放（3s 实战放宽至 `depth=22~24 / 6M~8M / <=1500ms`，1s 保持兼容不抢占主搜索）；
+  2. **Correction History（静态估值纠偏表）**：轻量哈希表按局面特征滑动记录 `搜索真值 - NN静态估值` 的系统性残差，在叶节点与 RFP/Futility 前自动纠偏（零 NN 开销）；
+  3. **History Gravity（历史引力衰减）+ 2-ply Continuation History（连续历史表）+ History 驱动动态 LMR**：升级历史表更新公式为 `h += bonus - h * |bonus| / MAX_H`，引入 2-ply 连续历史分与 `ttPv` 保护，并让历史分直接微调 LMR 减深幅度；
+  4. **TT 软件预取（`__builtin_prefetch`）与 3s 大内存 TT**：递归落子后提前预取子节点 TT 桶，3s 实战默认推荐 `--tt-mb 256`（512MB 可选）；
+  5. **PGO（Profile-Guided Optimization）构建开关**：在 `CMakeLists.txt` 提供可选两阶段反馈优化编译支持（`-DGOMOKU_PGO=GENERATE|USE`），预计无损再提速 8%~15% NPS。
+- **Phase B — 深度算杀与多核专项（Stage 19+）**：
+  1. **双向深度 DF-PN（攻防切换）**：当主搜索发现己方劣势（如 `score < -800`）时，3 号辅助线程切换为对手视角的深度防守 DF-PN，把隐藏的 15~20 层对手杀路与阵眼防点实时回灌主搜索根节点；
+  2. **VCT 威胁域精确裁剪（Threat Space / Relevance Zone）**：在 `src/ai/vct.c` 中收缩防守着法集，仅保留真正破坏攻击线的拦截/反击点，加速深层 DF-PN 3~5 倍；
+  3. **多核错峰与 Pondering**：6~8 线程下对辅助线程做差异化深度/Aspiration 错峰；若赛制允许，支持对手思考时间内后台 Pondering 与动态时间管理。
+

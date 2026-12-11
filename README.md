@@ -1,47 +1,50 @@
-# C 语言五子棋引擎 v0.7.1
+# C11 高性能五子棋引擎（Stage 19 / `Mix192-P4-SP64`）
 
-课程对战项目的传统搜索版本：C99、命令行交互，无第三方运行时库依赖。支持人机对战、AI 自我对战、本地文本协议及不同版本间的自动比赛。
+纯 **C11** 实现的 15×15 连珠禁手 / 无禁手五子棋引擎，无第三方运行时库依赖，支持 **AVX2（通用笔记本）** 与 **AVX-512 VNNI（Zen 4/5、Intel 10 代+ 台式机）** 双轨 SIMD 硬件加速，并支持 **LTO + 两阶段 PGO** 反馈优化编译。
 
-已实现置换表、增量评分/邻域/一步胜点缓存、搜索排序优化和独立的连续冲四（VCF）搜索。棋谱记录用于回放与评测，尚未引入学习、模型训练或开局库。
+### 核心特性一览（Stage 19 已实测通过）
+- **自研 `Mix192-P4-SP64` 量化 NNUE 神经网络**（[nn.c](src/ai/nn.c)、[model.py](training/model.py)）：192 维 9 格线型增量特征 + 双尺度 4-Phase 估值头（`384→128→64→1`）+ 64 通道 5×5 对称环空间卷积策略头；基于 408.2 万条严格 D4 互斥高质量对局（`12+4` 余弦退火 + Dropout + EMA + QAT）训练，C 端与 Python 参考实现 **300/300 局面 bit-exact 一致**。
+- **零精度损失极速推理底座**：`int16` 寄存器合并增量更新 + 激活态 `uint8_t cell_h` 缓存 + AVX-512 VNNI `vpdpbusd` 单指令 64 路空间卷积 + Value MLP 4 路寄存器展开 + **Lazy NN Update（延迟增量更新）**，4 线程 PGO 实测 **1,605k NPS**（满血弈心实战 1,485k NPS / 均深 12.94）。
+- **现代多核搜索 + 持久化 DF-PN 算杀**：Lazy SMP 多线程共享 C11 原子持久化置换表（最高 1024 MiB）+ 3 号线程并行 14.6MB 持久化表 DF-PN 深杀（1s/3s 自适应预算，精确相交防守域裁剪）+ 主线程 `safe_move` 兜底防守 VCT 验毒与阵眼回灌 + ProbCut / Singular Extension / 威胁分级 LMR / PV 叶子零 NN 极速 VCF。
+- **双层 D4 对称开局库**：内置 13,386 条零依赖静态开局库 + 可选外挂 `GBK1` 二进制不对称多分支开局库（`--book data/books/renju-asym-p20-wide.gbook`，150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN`）。
+- **满血弈心 2017（4 线程 + 512MB Hash + 开局库）1000ms 4t 实测战绩**（0 `protocol_error`）：
+  - **100 局未见过脱库均衡开局（`course-balanced-v08`，1000ms 4t，无外挂库）**：**64 胜 36 负（64.0%，95% CI `[56%, 72%]`，等效 +100 Elo）**，执黑 32/50、执白 32/50，中后盘 5~6 手 66.7%，均深 12.94 / `seldepth` 33.58。
+  - **50 局 3s 正式步时脱库压测（`course-balanced-v08`，3000ms 4t / 256MB TT，无外挂库）**：**28 胜 22 负（56.0%，`WW=5 / WL=18 / LL=2`）**，执黑 13/25、执白 **15/25（60.0%）**，均深 **15.35（中位 15）** / `seldepth` 38.29 / **1,502.4k NPS**，0 超时。
+  - **52 局连珠 26 定式（`renju-26` + 15 万宽版库，1000ms 4t）**：**38 胜 14 负（73.1%，95% CI `[63.5%, 82.7%]`，等效 +174 Elo，`WW=12 / WL=14 / LL=0` 零双杀）**，执黑 23/26（88.5%）、执白 15/26（57.7%），搜索步 NPS 1,543.4k / 耗时中位数 8.0 ms。
 
-v0.5 新增历史课程模式：H8 式坐标、人先/机先与双人模式、末手标记、本轮及平均思考时间，以及独立的黑棋禁手规则。来源、未确定条款和实现边界见 [课程参考说明](docs/COURSE_REFERENCE.md)。今年正式要求尚未确定，原有默认无禁手模式保持可用。
-
-v0.5.1 已接入独立 Python 禁手裁判、课程棋谱回放、课程战术与性能评测，并让 VCF 支持课程禁手规则。获胜线路用独立裁判枚举合法防守验证，详见 [v0.5.1 验证报告](docs/VALIDATION_V051.md)。
-
-v0.5.2 减少了威胁查询的重复计算：课程规则提供精确快速胜点查询，AI 缓存局部胜点，并在 VCF 中提前过滤不可能产生冲四的空位。`--fast-threats 0` 可回到通用查询路径；固定任务的落点、分数和搜索节点保持一致。数据见 [v0.5.2 验证报告](docs/VALIDATION_V052.md)。
-
-课程 VCF 暂为可选能力：本轮 100 ms 对照中开启方取得 20 胜 12 负，但尚未完成多对手、大样本确认。course2025 默认关闭，使用 `--vcf-depth 8` 显式开启。其他规则维持原有默认值，所有模式都没有引入学习。
-
-v0.5.3 修复了弈心败局暴露的搜索问题，并适配 2026 年比赛规则。走法排序改为按五格窗口识别棋型，能看到跳四；成四着法不再受候选数量限制；必胜级分数先用对手的 VCF 复核，被否决的着法排除后重新搜索。课程规则下满盘计白方胜，课程终端的单步判负线为 3 秒、默认预算 2500 ms，新增 `swap` 命令和一盘两局的比分。三项搜索改动各有开关，全部关闭时固定深度结果与 v0.5.2 相同。着法生成改为先判断邻域再判断合法性，课程规则下每秒节点数约为 v0.5.2 的 1.3 倍。对 v0.5.2 的 400 局确认比赛得分率 53.5%，这是第三次验收才通过的，三次结果都在 [v0.5.3 验证报告](docs/VALIDATION_V053.md) 里。
-
-后续开发路线、阶段交付物、验收标准和强化学习方案见 [项目规划](docs/PROJECT_PLAN.md)。
-对局格式与实验操作见 [评测工具说明](docs/EVALUATION.md)，当前验证数据见 [v0.5.2 验证报告](docs/VALIDATION_V052.md)。
-
-已接入弈心 2017 作为外部对手，并定位到跳四被普通候选截断、必胜级分数误判的真实败局。对战设置、原始证据和下一版修复重点见 [弈心对战报告](docs/YIXIN_EVALUATION.md)。
+详细演进路线与历代消融数据见 [项目规划](docs/PROJECT_PLAN.md)，历史基线与规则契约见 [课程参考说明](docs/COURSE_REFERENCE.md)、[评测工具说明](docs/EVALUATION.md) 与 [弈心对战报告](docs/YIXIN_EVALUATION.md)。
 
 ## 快速开始
 
-需要 C 编译器和 CMake。当前机器已经使用 GCC 15.2、Ninja 完成编译和测试。
+需要支持 C11 的编译器与 CMake（当前已在 Windows / MinGW GCC 15.2 / Ninja 下完整实测验证）。
 
-在 PowerShell 中执行：
+### 1. 默认构建（AVX2 + LTO，兼容绝大多数笔记本/台式机）
 
 ```powershell
 cd D:\projects\wuziqi
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --build build --config Release
+ctest --test-dir build --output-on-failure -C Release
 .\build\gomoku.exe --mode course
 ```
 
-如果没有 Ninja，可以在新的构建目录中使用 MinGW Makefiles：
+### 2. 高性能双轨与 PGO 反馈优化构建（推荐实战）
 
 ```powershell
-cmake -S . -B build-mingw -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
-cmake --build build-mingw
-.\build-mingw\gomoku.exe
+# 台式机满血轨：AVX-512 VNNI + LTO + 两阶段 PGO（Zen 4/5、Intel 10 代+ 服务器/支持 AVX-512 机型）
+python tools/build_pgo.py --build-dir build-avx512-pgo --avx512 ON
+
+# Intel 12~14 代 / Core Ultra 满血轨（如 i9-14900HX）：256 位 AVX-VNNI + LTO + 两阶段 PGO
+python tools/build_pgo.py --build-dir build-avxvnni-pgo --avx512 OFF --avxvnni ON --bench-baseline build-avx2-pgo/gomoku.exe
+
+# 通用兼容满血轨：纯 AVX2 + LTO + 两阶段 PGO（无 VNNI 老机型适用）
+python tools/build_pgo.py --build-dir build-avx2-pgo --avx512 OFF --bench-baseline build/gomoku.exe
+
+# 带 15 万条外挂开局库启动课程对战（默认 4 线程、NN 评估、现代搜索）
+.\build-avx512-pgo\gomoku.exe --mode course --book data/books/renju-asym-p20-wide.gbook --tt-mb 256
 ```
 
-Linux/macOS 可使用 `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release`、`cmake --build build`、`./build/gomoku`。这些平台的时钟适配代码已提供，目前实际验证的平台是 Windows/MinGW。
+如果没有 Ninja，可在新的构建目录使用 MinGW Makefiles（`-G "MinGW Makefiles"`）；Linux/macOS 可直接使用默认 Makefile 生成器（时钟与 pthread 线程适配代码已提供，目前主要在 Windows/MinGW 实测验证）。
 
 推荐用 `--mode course`：15×15，默认玩家执黑先行，输入 **H8**，字母从左到右、数字从下到上。`X/O` 为黑白子，`x/o` 标记末手；支持 undo、new、resign、help、quit，终局后仍可重开。`--human white` 为 AI 先手，`--mode pvp` 为双人对战。白方首手区域默认为不限，可用 `--white-opening upper|lower` 配置，该条历史要求仍需确认。
 
@@ -87,17 +90,24 @@ src/core/rules.c       抽象规则接口及公共包装
 src/core/game.c        轮次、合法落子、结果、历史和悔棋
 src/rules/line_rules.c 具体胜负规则
 src/rules/course_rules.c 历史课程禁手、开局与胜负规则
-src/ai/evaluate.c     棋型与中心位置评分、候选点排序
-src/ai/search.c       战术检查、Negamax / Alpha–Beta、迭代加深
-src/ai/position.c     增量哈希、邻域、评分与局部规则的一步胜点缓存
-src/ai/transposition.c 置换表、上下界、胜负距离归一化
-src/ai/vcf.c          有预算限制的连续冲四搜索及获胜线路
+src/ai/evaluate.c     传统棋型评分与候选点排序
+src/ai/nn.c           192 维双尺度 4-Phase Mix7 量化 NNUE 推理（AVX-512 VNNI / AVX2 / 标量）
+src/ai/nn_weights.c   编译内置量化权重（training/export.py 自动生成）
+src/ai/opening_book.c 内置 13,386 条 D4 对称连珠静态开局库
+src/ai/external_book.c 外挂 GBK1 二进制不对称开局库加载与 O(log N) 查表
+src/ai/search.c       Lazy SMP 多核 Alpha–Beta、PVS/LMR/ProbCut/SE、攻防 DF-PN 协同
+src/ai/position.c     增量哈希、邻域、一步胜点缓存与 Lazy NN Update 延迟增量同步
+src/ai/transposition.c C11 原子共享持久化置换表（支持最高 1024 MiB 与软件预取）
+src/ai/vcf.c          连续冲四搜索（含内部叶节点零 NN 极速 VCF）
+src/ai/vct.c          19-bit 持久化表 DF-PN 连续威胁算杀（精确相交防守域裁剪）
 src/adapters/         调试终端、课程终端和示例文本协议
 src/platform/clock.c  单调时钟的系统适配
 src/main.c            参数解析与模块组装
-tests/                C 核心测试和 Python 端到端测试
-tools/                版本比赛、独立裁判、棋谱回放、战术和性能评测
-data/openings/        开发开局与本次保留开局
+training/             PyTorch GPU 训练（Dropout/EMA/QAT）、不对称建库与量化导出工具
+tests/                22 组 C 核心测试与 Python 端到端 / 300 局面 bit-exact 一致性测试
+tools/                多进程对战（arena）、8 并发五项式 SPRT（sprt.py）、PGO 构建（build_pgo.py）
+data/openings/        开发开局、连珠 26 定式与均衡评测开局集
+data/books/           外挂不对称开局库（如 renju-asym-p20-wide.gbook）
 baselines/v0.1/       原版源码快照、程序及校验值
 baselines/v0.4/       已完成 200 局评测的非学习基线快照
 baselines/v0.5/       历史课程规则与终端版本快照
@@ -211,11 +221,14 @@ VCF 只探索连续冲四的强制攻防。它优先检查对手直接反击，�
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--size` | 15 | 5～19 |
-| `--depth` | 6；课程模式 12 | 1～12；不含最多两手强制防守延伸。课程模式由时间预算决定何时停止 |
+| `--depth` | 6；课程模式 32 | 1～32；课程模式由时间预算决定何时停止 |
 | `--time-ms` | 1000；课程模式 2500 | 每次搜索的毫秒预算，0 关闭。课程模式允许 1～2800，实际用时超过 3000 ms 判负 |
 | `--nodes` | 0 | 所有迭代累计的搜索节点预算，0 关闭 |
 | `--candidates` | 16 | 普通候选点上限，0 保留全部附近候选点 |
-| `--tt-mb` | 4 | 置换表容量，0～256 MiB，0 关闭 |
+| `--tt-mb` | 4；课程模式 64 | 置换表容量，0～1024 MiB，0 关闭（3s 实战推荐 256） |
+| `--modern-search` | 0；课程模式 1 | 开启现代搜索（PVS / LMR / Aspiration / ProbCut / SE / 持久化 TT / 攻防 DF-PN） |
+| `--threads` | 1；课程模式 4 | 1～16 线程 Lazy SMP + 3 号线程并行深度 DF-PN 算杀 |
+| `--book` | 无 | 可选外挂 `.gbook` 二进制开局库路径（未命中自动回退内置开局库） |
 | `--ordering` | 1 | 0 关闭 TT/PV/历史/杀手着排序，固定候选集合仍保留 |
 | `--incremental` | 1 | 0 使用完整重算，供正确性与性能对照 |
 | `--fast-threats` | 1 | 0 关闭新增快速胜点回调、课程胜点缓存和 VCF 必要条件过滤；原有无禁手缓存仍由 incremental 控制 |
@@ -227,8 +240,8 @@ VCF 只探索连续冲四的强制攻防。它优先检查对手直接反击，�
 | `--keep-fours` | 1 | 0 时成四着法也受 `--candidates` 截断 |
 | `--verify-wins` | 1 | 0 关闭必胜级分数的对手 VCF 复核，并恢复“必败分数提前停止” |
 | `--draw-rule` | white | 仅 course2025。`white` 满盘计白方胜，`draw` 记为和棋 |
-| `--eval` | classic；课程模式 nn | `nn` 用编译进程序的线型棋型网络做估值和走法排序，见 [v0.6](docs/VALIDATION_V06.md) 和 [v0.7](docs/VALIDATION_V07.md) 验证记录 |
-| `--stats` | 1；课程模式 0 | 是否在标准错误输出每步的搜索统计行（`search depth=…`）。课程模式默认不显示，屏幕上只有着法和用时；调试时加 `--stats 1` |
+| `--eval` | classic；课程模式 nn | `nn` 用编译进程序的 192 维双尺度空间卷积 NNUE 做估值与走法排序 |
+| `--stats` | 1；课程模式 0 | 是否在标准错误输出每步的搜索统计行（`search depth=…`）。课程模式默认不显示，调试时加 `--stats 1` |
 
 `--mode bench` 在三个固定局面上搜索到 `--depth`（默认 8）并输出节点数、耗时和每秒节点数，用于比较不同机器的速度。
 
@@ -298,4 +311,4 @@ C 测试覆盖棋盘边界、落子撤销、四方向胜负、长连差异、终
 
 工具测试还覆盖进程崩溃、超时、非法输出、过长输出、stderr 排空、异常棋谱标识、截断对局、开局去重和数据划分。课程性能及版本比赛结果见 [v0.5.2 验证报告](docs/VALIDATION_V052.md)，无禁手历史结果见 [v0.4 报告](docs/VALIDATION.md)；尚未接入学校裁判或与其他学生程序实战。
 
-冻结 v0.5.2 的十三组 CTest 通过；当前评测工具另增加 `yixin_adapter`，共十四组，覆盖外部协议、诊断输出、截止时间和独立败局胜线验证。原有测试包括胜点缓存逐手/撤销核对、固定深度搜索等价、独立规则快速胜点/候选过滤检查，以及固定战术和种子开局的 VCF 开关等价检查。arena / replay / probe 均支持 course2025；历史记录仍可回放。实验规模与结论边界见 [v0.5.2 验证报告](docs/VALIDATION_V052.md)和[弈心对战报告](docs/YIXIN_EVALUATION.md)。
+当前全量注册 **22 组 CTest**（`ctest --test-dir build --output-on-failure -C Release`），覆盖规则/禁手差分核对、增量状态与 Lazy NN 一致性、C 端与 Python 量化参考 **300/300 bit-exact `nn_parity`**、DF-PN 算杀、VCF 证明、协议集成以及弈心/Rapfi 适配器单测（`build/`、`build-avx2-pgo/`、`build-avxvnni-pgo/`、`build-avx512/`、`build-avx512-pgo/` 全五轨均 22/22 通过；500ms 4 线程实测 `AVX2+LTO+PGO = 1,432k NPS`，`AVX-VNNI+LTO+PGO = 1,525k NPS`，`AVX-512 VNNI+LTO+PGO = 1,606k NPS`）。历史基线与阶段报告见 [项目规划](docs/PROJECT_PLAN.md)、[v0.5.2 验证报告](docs/VALIDATION_V052.md) 和 [弈心对战报告](docs/YIXIN_EVALUATION.md)。

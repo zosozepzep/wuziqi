@@ -17,3 +17,6 @@ __pycache__/
 /training/.venv/
 /training/data/
 /training/runs/
+# Local Renju Arena bot credentials (never commit tokens).
+/.arena.token
+/.arena.local.json

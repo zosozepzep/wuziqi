@@ -19,6 +19,7 @@ from rapfi_engine import RapfiEngine
 
 # Engines that are driven through a Python adapter rather than the local text protocol.
 ADAPTERS = {"yixin": YixinEngine, "rapfi": RapfiEngine}
+CLEAN_TERMINATIONS = frozenset({"normal", "resign", "no_legal_move"})
 
 
 def sha256(path):
@@ -139,6 +140,10 @@ def run_game(config, opening, black, game_id, log_directory):
                     raise EngineError("protocol_error", "engine reports no move while legal moves exist")
                 record["termination"], record["result"] = "no_legal_move", other + "_win"
                 break
+            if fields == ["RESIGN", side]:
+                record["termination"], record["result"] = "resign", other + "_win"
+                record["resigned_engine"] = key
+                break
             if len(fields) != 5 or fields[:2] != ["MOVE", side]:
                 raise EngineError("protocol_error", f"invalid move response: {response}")
             try:
@@ -188,7 +193,7 @@ def summarize(records):
     finished = [r for r in records if r["result"] != "incomplete"]
     counts = {result: sum(r["result"] == result for r in records)
               for result in ("a_win", "b_win", "draw", "incomplete")}
-    normal = [r for r in records if r["termination"] == "normal"]
+    normal = [r for r in records if r["termination"] in CLEAN_TERMINATIONS]
     families = {}
     for record in normal:
         score = 1 if record["result"] == "a_win" else 0.5 if record["result"] == "draw" else 0
@@ -276,7 +281,7 @@ def main():
         parser.error("--jobs must be in 1..4")
     try:
         summary = run_match(resolve_config(args.config.resolve()), args.output.resolve(), args.jobs)
-        return 0 if set(summary["termination_counts"]) <= {"normal"} else 1
+        return 0 if set(summary["termination_counts"]) <= CLEAN_TERMINATIONS else 1
     except (ValueError, OSError, KeyError) as exc:
         print(f"arena: {exc}", file=sys.stderr)
         return 2

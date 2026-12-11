@@ -131,6 +131,12 @@ def validate_record(record):
         winner = record["white"] if position.side == 1 else record["black"]
         if position.result != "ongoing" or position.has_legal_move() or result != winner + "_win" or record["trainable"]:
             raise ValueError("no-legal-move adjudication mismatch")
+    elif reason == "resign":
+        loser = record["black"] if position.side == 1 else record["white"]
+        winner = record["white"] if position.side == 1 else record["black"]
+        if (position.result != "ongoing" or record.get("resigned_engine") != loser
+                or result != winner + "_win" or record["trainable"]):
+            raise ValueError("resign adjudication mismatch")
     elif record["trainable"] or result not in ("a_win", "b_win", "incomplete"):
         raise ValueError("abnormal game mislabeled")
     return position

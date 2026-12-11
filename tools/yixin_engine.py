@@ -26,12 +26,15 @@ class YixinEngine:
         }
         if config["time_ms"] <= 0 or config.get("nodes", 0):
             raise ValueError("Yixin matches require a positive time budget and nodes=0")
-        allowed = {"thread_num", "hash_size", "max_depth", "max_node"}
+        allowed = {"thread_num", "hash_size", "max_depth", "max_node", "usedatabase"}
         if set(options) - allowed:
             raise ValueError("unsupported Yixin option")
         settings.update(options)
-        if any(type(v) is not int or v <= 0 for k, v in settings.items() if k in allowed):
+        pos_keys = {"thread_num", "hash_size", "max_depth", "max_node"}
+        if any(type(v) is not int or v <= 0 for k, v in settings.items() if k in pos_keys):
             raise ValueError("Yixin resource options must be positive integers")
+        if type(settings["usedatabase"]) is not int or settings["usedatabase"] not in (0, 1):
+            raise ValueError("Yixin usedatabase option must be 0 or 1")
         return settings
 
     def __init__(self, command, cwd, config, options=None):
@@ -51,6 +54,7 @@ class YixinEngine:
         started = time.perf_counter()
         deadline = started + (self.timeout_ms if timeout_ms is None else timeout_ms) / 1000
         self.transport.send(command)
+        skip_draw_blank = False
         while True:
             remaining = (deadline - time.perf_counter()) * 1000
             if remaining <= 0:
@@ -58,9 +62,15 @@ class YixinEngine:
             line = self.transport.receive(remaining)
             if accept(line):
                 return line, (time.perf_counter() - started) * 1000
+            if line == "" and skip_draw_blank:
+                # Yixin prints "MESSAGE It's a draw\n\n" after its move coordinate;
+                # skip only that single trailing blank line so play continues to the real end.
+                skip_draw_blank = False
+                continue
             if line.startswith(("MESSAGE ", "DEBUG ")):
                 self.logs.append(line)
                 self.parse_message(line, self.last_stats)
+                skip_draw_blank = (line.strip() == "MESSAGE It's a draw")
                 continue
             raise EngineError("protocol_error", f"unexpected Yixin response: {line}")
 
@@ -81,6 +91,8 @@ class YixinEngine:
             stats["score"] = int(match[1])
         if line.startswith("MESSAGE Bestline: "):
             stats["bestline"] = line.removeprefix("MESSAGE Bestline: ").strip()
+        if line.strip() == "MESSAGE pass":
+            stats["yixin_pass"] = True
 
     def detect(self):
         self.identity, _ = self._exchange("ABOUT", lambda s: s.startswith('name="'), 5000)
@@ -113,12 +125,21 @@ class YixinEngine:
         budget = self.timeout_ms if timeout_ms is None else timeout_ms
         # Match the official GUI's START + BOARD position-import sequence.
         self._exchange(f"START {self.position.size}", lambda s: s == "OK", budget)
+        def accept_move(line):
+            if re.fullmatch(r"\d+\s*,\s*\d+", line):
+                return True
+            if self.last_stats.get("yixin_pass") and re.fullmatch(r"(?:-\d+\s*,\s*-?\d+|\d+\s*,\s*-\d+)", line):
+                return True
+            return False
+
         line, _ = self._exchange(f"INFO time_left {self.options['time_left']}\n" + self.board_command(),
-            lambda s: re.fullmatch(r"\d+\s*,\s*\d+", s) is not None,
+            accept_move,
             budget - (time.perf_counter() - started) * 1000)
         elapsed = (time.perf_counter() - started) * 1000
-        col, row = map(int, line.split(","))
         side = self.position.side_name
+        if self.last_stats.get("yixin_pass") and not re.fullmatch(r"\d+\s*,\s*\d+", line):
+            return f"RESIGN {side}", elapsed
+        col, row = map(int, line.split(","))
         try:
             self.position.play(row, col)
         except ValueError as exc:

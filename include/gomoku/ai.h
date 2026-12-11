@@ -6,10 +6,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define AI_MAX_DEPTH 12
+#define AI_MAX_DEPTH 32
 #define AI_MATE_SCORE 10000000
 #define AI_MAX_VCF_DEPTH 12
-#define AI_MAX_PV (AI_MAX_VCF_DEPTH * 2 + 1)
+#define AI_MAX_PV 72
 
 typedef uint64_t (*AIClock)(void *context); /* Monotonic milliseconds. */
 
@@ -40,6 +40,12 @@ typedef struct {
      * vct_depth counts attacker moves, 0 disables; vct_nodes caps each search. */
     int vct_depth;
     uint64_t vct_nodes;
+    /* Modern Alpha-Beta search: PVS, aspiration windows, LMR, depth>= TT
+     * cutoffs, persistent TT across moves, single-reply extensions, and
+     * conservative shallow pruning. 0 preserves legacy fixed-depth equivalence. */
+    int use_modern_search;
+    /* Worker threads for Lazy SMP in modern search (0 or 1 = single-threaded, up to 16). */
+    int threads;
 } SearchLimits;
 
 typedef enum { AI_OK = 0, AI_NO_MOVE, AI_INVALID_ARGUMENT } AIStatus;
@@ -72,6 +78,7 @@ typedef struct {
     int verify_rejections; /* Root moves refuted by an opponent VCF in this decision. */
     uint64_t vct_nodes;
     int vct_rejections; /* Root moves dropped because the opponent's forcing search found a win. */
+    int seldepth; /* Maximum selective search ply reached in this decision. */
 } SearchResult;
 
 SearchLimits ai_default_limits(void); /* No clock dependency; time disabled. */
@@ -85,5 +92,9 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
 const char *vcf_status_name(VcfStatus status);
 AIStatus ai_find_vcf(const Board *board, Stone side, const RuleSet *rules,
                      const SearchLimits *limits, VcfResult *result);
+/* Optional external sorted binary opening book (.gbook, magic "GBK1").
+ * Returns 1 on success, 0 on error. When loaded, checked before embedded book. */
+int ai_load_opening_book(const char *path);
+int ai_opening_book_entries(void);
 
 #endif

@@ -46,7 +46,7 @@ class ModelExport(unittest.TestCase):
         raw = lambda rows: sum(rows[:, i].astype(np.int64) << (2 * i) for i in range(9))
         mirrored = patterns.RAW_TO_ID[raw(cells[:, ::-1])]
         self.assertTrue((mirrored == np.arange(patterns.COUNT)).all())
-        self.assertEqual(tuple(features.shape), (patterns.COUNT, 32))
+        self.assertEqual(tuple(features.shape), (patterns.COUNT, intref.DIM))
         self.assertEqual(tuple(scores.shape), (patterns.COUNT, 2))
 
     def test_symmetry_invariance(self):
@@ -71,8 +71,9 @@ class ModelExport(unittest.TestCase):
         for index, (board, side) in enumerate(zip(self.boards, self.sides)):
             _, out = intref.evaluate(weights, board, int(side))
             self.assertAlmostEqual(out / OUTPUT_SCALE, logit[index].item(), delta=0.05)
-            active += out != int(weights["B3"][side - 1])
-            scores = intref.policy(weights, board, int(side)).reshape(-1) / POLICY_SCALE
+            phase = intref.value_phase(int((board != 0).sum()))
+            active += out != int(weights["B3"][side - 1, phase])
+            scores = intref.policy(weights, board, int(side)).reshape(-1) / (POLICY_SCALE * 4)
             mine = policy[index].numpy()
             empty = board.reshape(-1) == 0
             if empty.any():

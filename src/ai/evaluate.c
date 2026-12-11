@@ -150,12 +150,34 @@ int evaluate_move_order(const Board *board, Move move, Stone side,
 /* Nine points centred on the move along one direction; index 4 is the move. */
 static void read_span(const Board *board, Move move, int direction, unsigned char *cells)
 {
+    int size = board->size;
+    int dr = directions[direction][0], dc = directions[direction][1];
+    int r = move.row - 4 * dr, c = move.col - 4 * dc;
     int i;
-    for (i = 0; i < 9; ++i) {
-        Move point = {move.row + (i - 4) * directions[direction][0],
-                      move.col + (i - 4) * directions[direction][1]};
-        cells[i] = board_contains(board, point) ? (unsigned char)board_at(board, point) : LINE_OUTSIDE;
+    for (i = 0; i < 9; ++i, r += dr, c += dc) {
+        if (r >= 0 && r < size && c >= 0 && c < size)
+            cells[i] = (unsigned char)board->cells[r][c];
+        else
+            cells[i] = LINE_OUTSIDE;
     }
+}
+
+static int read_span_count(const Board *board, Move move, int direction, Stone side, unsigned char *cells)
+{
+    int size = board->size;
+    int dr = directions[direction][0], dc = directions[direction][1];
+    int r = move.row - 4 * dr, c = move.col - 4 * dc;
+    int i, count = 0;
+    for (i = 0; i < 9; ++i, r += dr, c += dc) {
+        if (r >= 0 && r < size && c >= 0 && c < size) {
+            unsigned char v = (unsigned char)board->cells[r][c];
+            cells[i] = v;
+            if (i != 4 && v == (unsigned char)side) ++count;
+        } else {
+            cells[i] = LINE_OUTSIDE;
+        }
+    }
+    return count;
 }
 
 typedef struct { int five, four_points, threes, twos; } SpanShape;
@@ -249,10 +271,10 @@ int evaluate_creates_open_three(const Board *board, Move move, Stone side)
 int evaluate_four_points(const Board *board, Move move, Stone side)
 {
     int direction, total = 0;
-    if (!board_contains(board, move) || board_at(board, move) != STONE_EMPTY) return 0;
+    if (!board_contains(board, move) || board->cells[move.row][move.col] != STONE_EMPTY) return 0;
     for (direction = 0; direction < 4; ++direction) {
         unsigned char cells[9];
-        read_span(board, move, direction, cells);
+        if (read_span_count(board, move, direction, side, cells) < 3) continue;
         total += span_shape(cells, side).four_points;
     }
     return total;
@@ -261,10 +283,10 @@ int evaluate_four_points(const Board *board, Move move, Stone side)
 int evaluate_creates_four(const Board *board, Move move, Stone side)
 {
     int direction;
-    if (!board_contains(board, move) || board_at(board, move) != STONE_EMPTY) return 0;
+    if (!board_contains(board, move) || board->cells[move.row][move.col] != STONE_EMPTY) return 0;
     for (direction = 0; direction < 4; ++direction) {
         unsigned char cells[9];
-        read_span(board, move, direction, cells);
+        if (read_span_count(board, move, direction, side, cells) < 3) continue;
         if (span_shape(cells, side).four_points) return 1;
     }
     return 0;

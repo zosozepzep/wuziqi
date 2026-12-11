@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from arena import resolve_config, run_game
+from arena import resolve_config, run_game, summarize
 from engine_process import EngineError
 from game_record import validate_record
 from yixin_engine import YixinEngine
@@ -92,6 +92,87 @@ class YixinTests(unittest.TestCase):
                 validate_record(record)
                 self.assertEqual(record["termination"],"normal")
                 self.assertIn("Fake Yixin",record["identities"]["b"])
+
+    def test_pass_resign_draw_notice_and_strict_protocol_errors(self):
+        engine = self.client("pass_resign")
+        try:
+            engine.detect()
+            response, _ = engine.request("genmove")
+            self.assertEqual(response, "RESIGN black")
+        finally:
+            engine.close()
+
+        engine = self.client("draw_notice")
+        try:
+            engine.detect()
+            response, _ = engine.request("genmove")
+            self.assertEqual(response, "MOVE black 1 1 ongoing")
+            stats = engine.stats()
+            self.assertEqual(stats["depth"], 4)
+        finally:
+            engine.close()
+
+        engine = self.client("draw_double_blank")
+        try:
+            engine.detect()
+            engine.request("genmove")
+            with self.assertRaises(EngineError) as error:
+                engine.stats()
+            self.assertEqual(error.exception.reason, "protocol_error")
+        finally:
+            engine.close()
+
+        for fault in ("unexpected_blank", "unexpected_neg"):
+            with self.subTest(fault=fault):
+                engine = self.client(fault)
+                try:
+                    engine.detect()
+                    with self.assertRaises(EngineError) as error:
+                        engine.request("genmove")
+                    self.assertEqual(error.exception.reason, "protocol_error")
+                finally:
+                    engine.close()
+
+    def test_arena_resign_and_draw_notice_fair_scoring(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+
+            def play_case(fault, black, draw_white_wins):
+                config = {"root": str(ROOT), "size": 5, "rules": "freestyle", "time_ms": 10,
+                    "hard_timeout_ms": 1000, "draw_white_wins": draw_white_wins, "openings": "unused.json",
+                    "engines": {
+                        "a": {"name": "local", "command": [sys.executable, "tests/fake_engine.py"]},
+                        "b": {"name": "external", "protocol": "yixin",
+                              "command": [sys.executable, "tests/fake_yixin.py", fault]}}}
+                path = folder / f"config-{fault}-{black}-{int(draw_white_wins)}.json"
+                path.write_text(json.dumps(config))
+                resolved = resolve_config(path)
+                record = run_game(resolved, {"id": "o1", "family": "f1", "moves": []}, black,
+                                  f"{fault}-{black}-{int(draw_white_wins)}", folder)
+                validate_record(record)
+                return record
+
+            resign_records = []
+            for black in ("a", "b"):
+                rec = play_case("pass_resign", black, True)
+                self.assertEqual(rec["termination"], "resign")
+                self.assertEqual(rec["result"], "a_win")
+                self.assertEqual(rec["resigned_engine"], "b")
+                self.assertFalse(rec["trainable"])
+                with self.assertRaises(ValueError):
+                    validate_record(dict(rec, result="b_win"))
+                resign_records.append(rec)
+
+            # Trailing "MESSAGE It's a draw\n\n" must not abort the game; play continues to normal end.
+            for black in ("a", "b"):
+                rec = play_case("draw_notice", black, True)
+                self.assertEqual(rec["termination"], "normal")
+                self.assertTrue(rec["trainable"])
+
+            summary = summarize(resign_records)
+            self.assertEqual(summary["a_win"], 2)
+            self.assertEqual(summary["normal_games"], 2)
+            self.assertEqual(summary["termination_counts"], {"resign": 2})
 
 
 if __name__ == "__main__":
