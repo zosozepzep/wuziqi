@@ -1,6 +1,5 @@
 #include "search_internal.h"
 #include "transposition.h"
-#include "opening_book.h"
 #include "external_book.h"
 #include <stdlib.h>
 #include <string.h>
@@ -1333,8 +1332,7 @@ int ai_load_opening_book(const char *path)
 
 int ai_opening_book_entries(void)
 {
-    int ext = external_book_size();
-    return ext > 0 ? ext : opening_book_size();
+    return external_book_size();
 }
 
 AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
@@ -1373,15 +1371,10 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     sp->safe_move = move_none();
     init_search_heuristics(sp);
     if (limits->now_ms) sp->budget.started = limits->now_ms(limits->clock_context);
-    /* External or embedded D4-symmetric Renju opening book for timed modern course play (<0.1ms).
-     * Under long thinking times (>=2000ms), skip the legacy static embedded book so deep 18-ply
-     * search decides instead; external high-depth .gbook remains always active when loaded. */
+    /* Optional external D4-symmetric Renju opening book (.gbook) for timed modern course play (<0.1ms). */
     if (limits->use_modern_search && limits->time_limit_ms > 0) {
         Move book_move;
-        int hit = external_book_lookup(board, side, rules, &book_move);
-        if (!hit && board->move_count <= 10 && limits->time_limit_ms < 2000u)
-            hit = opening_book_lookup(board, side, rules, &book_move);
-        if (hit) {
+        if (external_book_lookup(board, side, rules, &book_move)) {
             result->move = book_move;
             result->completed_depth = 1;
             sp->budget.stop = AI_STOP_TACTIC;

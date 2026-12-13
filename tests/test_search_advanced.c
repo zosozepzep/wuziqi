@@ -1,7 +1,7 @@
 #include "gomoku/ai.h"
 #include "gomoku/line_rules.h"
 #include "gomoku/course_rules.h"
-#include "opening_book.h"
+#include "external_book.h"
 #include "position.h"
 #include "transposition.h"
 #include "search_internal.h"
@@ -524,29 +524,145 @@ static void test_modern_search(void)
     CHECK(ai_choose_move(&board, STONE_BLACK, &course, &limits, NULL, &r1) == AI_INVALID_ARGUMENT);
 }
 
+static uint64_t test_book_mix(uint64_t value)
+{
+    value += UINT64_C(0x9e3779b97f4a7c15);
+    value = (value ^ (value >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return value ^ (value >> 31);
+}
+
+static void test_book_d4_apply(int t, int row, int col, int *out_r, int *out_c)
+{
+    int r = row, c = (t >= 4) ? (14 - col) : col;
+    int k;
+    for (k = 0; k < (t & 3); ++k) { int nr = c, nc = 14 - r; r = nr; c = nc; }
+    *out_r = r;
+    *out_c = c;
+}
+
+static uint64_t test_book_canon(const Board *board, Stone side, int mr, int mc,
+                                unsigned char *out_r, unsigned char *out_c)
+{
+    int t, best_t = 0, cr = mr, cc = mc;
+    uint64_t best_key = UINT64_C(0xffffffffffffffff);
+    uint64_t base_hash = test_book_mix(UINT64_C(15)) ^
+                         test_book_mix(UINT64_C(0xb1ac0000) + (uint64_t)side);
+    for (t = 0; t < 8; ++t) {
+        uint64_t h = base_hash;
+        int r, c;
+        for (r = 0; r < 15; ++r) {
+            for (c = 0; c < 15; ++c) {
+                Stone st = board->cells[r][c];
+                if (st != STONE_EMPTY) {
+                    int nr, nc;
+                    test_book_d4_apply(t, r, c, &nr, &nc);
+                    h ^= test_book_mix((uint64_t)(nr * 15 + nc) * UINT64_C(2) +
+                                       (uint64_t)st + UINT64_C(0x57355a51));
+                }
+            }
+        }
+        if (t == 0 || h < best_key) {
+            best_key = h;
+            best_t = t;
+        }
+    }
+    test_book_d4_apply(best_t, mr, mc, &cr, &cc);
+    *out_r = (unsigned char)cr;
+    *out_c = (unsigned char)cc;
+    return best_key;
+}
+
+static void write_le32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v & 0xffu);
+    p[1] = (unsigned char)((v >> 8) & 0xffu);
+    p[2] = (unsigned char)((v >> 16) & 0xffu);
+    p[3] = (unsigned char)((v >> 24) & 0xffu);
+}
+
+static void write_le64(unsigned char *p, uint64_t v)
+{
+    write_le32(p, (uint32_t)(v & 0xffffffffu));
+    write_le32(p + 4, (uint32_t)(v >> 32));
+}
+
 static void test_opening_book(void)
 {
+    const char *tmp_path = "test_tmp_book.gbook";
     RuleSet course = rules_course2025(NULL);
-    Board b1, b2;
+    Board b0, b1, b2;
     Move m1, m2;
-    CHECK(opening_book_size() > 500);
-    /* Empty board -> centre H8 (7, 7). */
+    struct { uint64_t key; unsigned char r, c, ply; } recs[2];
+    unsigned char hdr[24] = {0};
+    unsigned char rec_buf[16];
+    FILE *fp;
+    int i;
+
+    /* Without loading an external .gbook, no opening book is active. */
+    CHECK(ai_opening_book_entries() == 0);
+    board_init(&b0, 15);
+    CHECK(!external_book_lookup(&b0, STONE_BLACK, &course, &m1));
+
+    /* Build a minimal sorted GBK1 book covering empty board and a 3-stone opening. */
+    recs[0].key = test_book_canon(&b0, STONE_BLACK, 7, 7, &recs[0].r, &recs[0].c);
+    recs[0].ply = 0;
+
     board_init(&b1, 15);
-    CHECK(opening_book_lookup(&b1, STONE_BLACK, &course, &m1));
-    CHECK(move_equal(m1, at(7, 7)));
-    /* Classic Renju 3-stone opening + 90-deg rotation must both match legally and symmetrically. */
     board_place(&b1, at(7, 7), STONE_BLACK);
     board_place(&b1, at(6, 7), STONE_WHITE);
     board_place(&b1, at(6, 8), STONE_BLACK);
-    CHECK(opening_book_lookup(&b1, STONE_WHITE, &course, &m1));
+    recs[1].key = test_book_canon(&b1, STONE_WHITE, 8, 6, &recs[1].r, &recs[1].c);
+    recs[1].ply = 3;
+
+    if (recs[0].key > recs[1].key) {
+        uint64_t tk = recs[0].key; unsigned char tr = recs[0].r, tc = recs[0].c, tp = recs[0].ply;
+        recs[0] = recs[1];
+        recs[1].key = tk; recs[1].r = tr; recs[1].c = tc; recs[1].ply = tp;
+    }
+
+    memcpy(hdr, "GBK1", 4);
+    write_le32(hdr + 4, 1u);
+    write_le32(hdr + 8, 10u);
+    write_le64(hdr + 16, 2u);
+
+    fp = fopen(tmp_path, "wb");
+    CHECK(fp != NULL);
+    CHECK(fwrite(hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+    for (i = 0; i < 2; ++i) {
+        memset(rec_buf, 0, sizeof(rec_buf));
+        write_le64(rec_buf, recs[i].key);
+        rec_buf[8] = recs[i].r;
+        rec_buf[9] = recs[i].c;
+        rec_buf[11] = recs[i].ply;
+        CHECK(fwrite(rec_buf, 1, sizeof(rec_buf), fp) == sizeof(rec_buf));
+    }
+    fclose(fp);
+
+    CHECK(ai_load_opening_book(tmp_path) == 1);
+    CHECK(ai_opening_book_entries() == 2);
+
+    /* Empty board -> centre H8 (7, 7). */
+    CHECK(external_book_lookup(&b0, STONE_BLACK, &course, &m1));
+    CHECK(move_equal(m1, at(7, 7)));
+
+    /* Classic Renju 3-stone opening + 90-deg rotation must both match legally and symmetrically. */
+    CHECK(external_book_lookup(&b1, STONE_WHITE, &course, &m1));
     CHECK(rules_is_legal(&course, &b1, m1, STONE_WHITE));
+    CHECK(move_equal(m1, at(8, 6)));
+
     board_init(&b2, 15);
     board_place(&b2, at(7, 7), STONE_BLACK);
     board_place(&b2, at(7, 8), STONE_WHITE);
     board_place(&b2, at(8, 8), STONE_BLACK);
-    CHECK(opening_book_lookup(&b2, STONE_WHITE, &course, &m2));
+    CHECK(external_book_lookup(&b2, STONE_WHITE, &course, &m2));
     CHECK(rules_is_legal(&course, &b2, m2, STONE_WHITE));
     CHECK(m2.row == m1.col && m2.col == 14 - m1.row);
+
+    /* Unload book so subsequent tests run clean without book interference. */
+    CHECK(ai_load_opening_book(NULL) == 0);
+    CHECK(ai_opening_book_entries() == 0);
+    remove(tmp_path);
 }
 
 int main(void)

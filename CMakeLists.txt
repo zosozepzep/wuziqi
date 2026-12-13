@@ -59,7 +59,7 @@ target_link_libraries(gomoku_rules PUBLIC gomoku_core)
 # or an input/output adapter.
 add_library(gomoku_ai src/ai/evaluate.c src/ai/search.c src/ai/position.c
     src/ai/transposition.c src/ai/vcf.c src/ai/vct.c src/ai/nn.c src/ai/nn_weights.c
-    src/ai/opening_book.c src/ai/external_book.c)
+    src/ai/external_book.c)
 target_link_libraries(gomoku_ai PUBLIC gomoku_core)
 if(NOT WIN32)
     find_package(Threads REQUIRED)

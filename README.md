@@ -6,7 +6,7 @@
 - **自研 `Mix192-P4-SP64` 量化 NNUE 神经网络**（[nn.c](src/ai/nn.c)、[model.py](training/model.py)）：192 维 9 格线型增量特征 + 双尺度 4-Phase 估值头（`384→128→64→1`）+ 64 通道 5×5 对称环空间卷积策略头；基于 **521.9 万条**严格 D4 互斥高质量对局（含 48.2 万条 Rapfi Multi-PV 5 软标签与本方中后盘错题靶向样本，全程 FP32 安全 Hybrid Soft-Policy KL Loss + P2/P3 加权 + `12+4` 余弦退火 / Dropout / EMA / QAT，`mix192-p4-stage20.npz`）训练，C 端与 Python 参考实现 **300/300 局面 bit-exact 一致**（250ms 1t 同搜索代码纯权重 SPRT 200 局 **`+31.4 Elo`，NPS 零掉速**）。
 - **零精度损失极速推理底座**：`int16` 寄存器合并增量更新 + 激活态 `uint8_t cell_h` 缓存 + AVX-512 VNNI / 256 位 AVX-VNNI `vpdpbusd` 单指令 64 路空间卷积 + Value MLP 4 路寄存器展开 + **Lazy NN Update（延迟增量更新）**，三轨两阶段 PGO 均通过 22/22 `ctest`（500ms 4t `renju-26` 基准：**1,444k NPS** AVX-512 VNNI [vs 非 PGO +9.5%] / **1,359k NPS** AVX-VNNI / **1,250k NPS** AVX2）。
 - **现代多核搜索 + 持久化 DF-PN 算杀**：Lazy SMP 多线程共享 C11 原子持久化置换表（最高 1024 MiB）+ 3 号线程并行 14.6MB 持久化表 DF-PN 深杀（1s/3s 分档预算，防无效进攻抢算力）+ 主线程 `safe_move` 兜底防守 VCT 验毒与 4 阵眼回灌 + PV `ply<=28` 补搜与 `-12000` 钳位隔离 + ProbCut / Singular Extension / 威胁分级 LMR / PV 叶子零 NN 极速 VCF。
-- **双层 D4 对称开局库**：内置 13,386 条零依赖静态开局库（`<2000ms` 启用，3s 长步时优先深搜自算）+ 可选外挂 `GBK1` 二进制不对称多分支开局库（`--book data/books/renju-asym-p20-wide.gbook`，150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN`）。
+- **可扩展外挂 D4 对称开局库**：移除旧低质静态内置库，统一采用外挂 `GBK1` 二进制不对称多分支开局库（`--book data/books/renju-asym-p20-wide.gbook`，当前 150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN`，支持最高 2,000 万条 `O(log N)` 查表扩容；未传 `--book` 时为纯粹零库引擎）。
 - **满血弈心 2017（4 线程 + 512MB Hash + 开局库）实测战绩**（Stage 20，`--jobs 2`，0 超时，0 `protocol_error`）：
   - **50 局 3s 正式步时脱库压测（`course-balanced-v08`，3000ms 4t / 256MB TT，无外挂库）**：**31 胜 19 负（62.0%，95% CI `[52.0%, 72.0%]` 首次站上 50% 下界，等效 +85 Elo，`WW=7 / WL=17 / LL=1`）**，执黑 **16/25（64.0%）**、执白 **15/25（60.0%）**，较 Stage 19（`28-22 / 56.0%`）净涨 **+6.0%（+3 局）**，VCT 节点再降 `-23.2%`。
   - **52 局连珠 26 定式（`renju-26` + 15 万宽版库，1000ms 4t）**：**39 胜 13 负（75.0%，95% CI `[61.5%, 86.5%]`，等效 +191 Elo，`WW=15 / WL=9 / LL=2`）**，执黑 **21/26（80.8%）**、执白 **18/26（69.2%）**，刷新历史最高纪录。
@@ -109,8 +109,7 @@ src/rules/course_rules.c 历史课程禁手、开局与胜负规则
 src/ai/evaluate.c     传统棋型评分与候选点排序
 src/ai/nn.c           192 维双尺度 4-Phase Mix7 量化 NNUE 推理（AVX-512 VNNI / AVX2 / 标量）
 src/ai/nn_weights.c   编译内置量化权重（training/export.py 自动生成）
-src/ai/opening_book.c 内置 13,386 条 D4 对称连珠静态开局库
-src/ai/external_book.c 外挂 GBK1 二进制不对称开局库加载与 O(log N) 查表
+src/ai/external_book.c 外挂 GBK1 二进制不对称开局库加载与 O(log N) 查表（最高支持 2,000 万条）
 src/ai/search.c       Lazy SMP 多核 Alpha–Beta、PVS/LMR/ProbCut/SE、攻防 DF-PN 协同
 src/ai/position.c     增量哈希、邻域、一步胜点缓存与 Lazy NN Update 延迟增量同步
 src/ai/transposition.c C11 原子共享持久化置换表（支持最高 1024 MiB 与软件预取）
@@ -244,7 +243,7 @@ VCF 只探索连续冲四的强制攻防。它优先检查对手直接反击，�
 | `--tt-mb` | 4；课程模式 64 | 置换表容量，0～1024 MiB，0 关闭（3s 实战推荐 256） |
 | `--modern-search` | 0；课程模式 1 | 开启现代搜索（PVS / LMR / Aspiration / ProbCut / SE / 持久化 TT / 攻防 DF-PN） |
 | `--threads` | 1；课程模式 4 | 1～16 线程 Lazy SMP + 3 号线程并行深度 DF-PN 算杀 |
-| `--book` | 无 | 可选外挂 `.gbook` 二进制开局库路径（未命中自动回退内置开局库） |
+| `--book` | 无 | 可选外挂 `.gbook` 二进制开局库路径（不传时纯搜索无开局库） |
 | `--ordering` | 1 | 0 关闭 TT/PV/历史/杀手着排序，固定候选集合仍保留 |
 | `--incremental` | 1 | 0 使用完整重算，供正确性与性能对照 |
 | `--fast-threats` | 1 | 0 关闭新增快速胜点回调、课程胜点缓存和 VCF 必要条件过滤；原有无禁手缓存仍由 incremental 控制 |
