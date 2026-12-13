@@ -1,7 +1,9 @@
 """Two-stage Profile-Guided Optimization (PGO) build helper for GCC/Ninja.
 
-Uses real balanced course2025 openings and plays multi-move self-play games so
-GCC captures tens of millions of real Alpha-Beta, NN, TT, VCT, and VCF branch samples.
+Optional local automation wrapper around standard CMake PGO steps.
+Uses standard public Renju-26 openings (strictly isolated from evaluation suites)
+and plays multi-move self-play games so GCC captures tens of millions of real
+Alpha-Beta, NN, TT, VCT, and VCF branch samples.
 
 Usage:
   python tools/build_pgo.py --build-dir build-avx512-pgo --avx512 ON
@@ -20,8 +22,12 @@ from engine_process import Engine  # noqa: E402
 
 
 def load_sample_openings(limit=6):
-    data = json.loads((ROOT / "data/openings/course-balanced-v07.json").read_text(encoding="utf-8"))
-    return [o["moves"] for o in data["openings"][:limit]]
+    data = json.loads((ROOT / "data/openings/renju-26.json").read_text(encoding="utf-8"))
+    ops = [o["moves"] for o in data["openings"]]
+    if limit <= 0 or limit >= len(ops):
+        return ops
+    step = max(1, len(ops) // limit)
+    return ops[::step][:limit]
 
 
 def run(cmd):

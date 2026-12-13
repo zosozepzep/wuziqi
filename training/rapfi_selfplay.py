@@ -31,6 +31,8 @@ def main():
     parser.add_argument("--var-nodes", type=int, default=0, help="default: mean_nodes // 10")
     parser.add_argument("--min-nodes", type=int, default=0, help="default: mean_nodes // 4")
     parser.add_argument("--nodes-decay", type=float, default=1.0)
+    parser.add_argument("--multipv", type=int, default=1)
+    parser.add_argument("--no-multipv-after-mate", action="store_true")
     parser.add_argument("--hashsize", type=int, default=32)
     parser.add_argument("--engine", default=str(ROOT / "enemy/rapfi/pbrain-rapfi-windows-avx512vnni.exe"))
     args = parser.parse_args()
@@ -60,6 +62,10 @@ def main():
                    "--opening", str(book), "--hashsize", str(args.hashsize),
                    "--mean-nodes", str(args.mean_nodes), "--var-nodes", str(var_nodes),
                    "--min-nodes", str(min_nodes), "--nodes-decay", str(args.nodes_decay), "-q"]
+        if args.multipv > 1:
+            command += ["--multipv", str(args.multipv)]
+            if args.no_multipv_after_mate:
+                command.append("--no-multipv-after-mate")
         commands.append(command)
         log = open(out / f"log-{index:02d}.txt", "w")
         jobs.append((subprocess.Popen(command, cwd=engine.parent, stdout=log, stderr=subprocess.STDOUT), log))
@@ -72,6 +78,7 @@ def main():
         "asset_sha256": {name: sha256(engine.parent / name) for name in ASSETS},
         "openings": Path(args.openings).name, "openings_sha256": sha256(args.openings),
         "opening_count": len(openings), "games": games, "procs": args.procs, "mean_nodes": args.mean_nodes,
+        "multipv": args.multipv, "no_multipv_after_mate": bool(args.no_multipv_after_mate),
         "commands": [[Path(word).name if Path(word).is_absolute() else word for word in command]
                      for command in commands],
         "exit_codes": codes, "seconds": round(time.time() - started, 1),

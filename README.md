@@ -1,16 +1,16 @@
-# C11 高性能五子棋引擎（Stage 19 / `Mix192-P4-SP64`）
+# C11 高性能五子棋引擎（Stage 20 / `Mix192-P4-SP64`）
 
-纯 **C11** 实现的 15×15 连珠禁手 / 无禁手五子棋引擎，无第三方运行时库依赖，支持 **AVX2（通用笔记本）** 与 **AVX-512 VNNI（Zen 4/5、Intel 10 代+ 台式机）** 双轨 SIMD 硬件加速，并支持 **LTO + 两阶段 PGO** 反馈优化编译。
+纯 **C11** 实现的 15×15 连珠禁手 / 无禁手五子棋引擎，无第三方运行时库依赖，支持 **AVX2（通用兼容）**、**256 位 AVX-VNNI（Intel 12~14 代 / Core Ultra）** 与 **AVX-512 VNNI（Zen 4/5、Intel 10 代+ 台式机）** 三轨 SIMD 硬件加速，并支持 **LTO + 两阶段 PGO** 反馈优化编译。
 
-### 核心特性一览（Stage 19 已实测通过）
-- **自研 `Mix192-P4-SP64` 量化 NNUE 神经网络**（[nn.c](src/ai/nn.c)、[model.py](training/model.py)）：192 维 9 格线型增量特征 + 双尺度 4-Phase 估值头（`384→128→64→1`）+ 64 通道 5×5 对称环空间卷积策略头；基于 408.2 万条严格 D4 互斥高质量对局（`12+4` 余弦退火 + Dropout + EMA + QAT）训练，C 端与 Python 参考实现 **300/300 局面 bit-exact 一致**。
-- **零精度损失极速推理底座**：`int16` 寄存器合并增量更新 + 激活态 `uint8_t cell_h` 缓存 + AVX-512 VNNI `vpdpbusd` 单指令 64 路空间卷积 + Value MLP 4 路寄存器展开 + **Lazy NN Update（延迟增量更新）**，4 线程 PGO 实测 **1,605k NPS**（满血弈心实战 1,485k NPS / 均深 12.94）。
-- **现代多核搜索 + 持久化 DF-PN 算杀**：Lazy SMP 多线程共享 C11 原子持久化置换表（最高 1024 MiB）+ 3 号线程并行 14.6MB 持久化表 DF-PN 深杀（1s/3s 自适应预算，精确相交防守域裁剪）+ 主线程 `safe_move` 兜底防守 VCT 验毒与阵眼回灌 + ProbCut / Singular Extension / 威胁分级 LMR / PV 叶子零 NN 极速 VCF。
-- **双层 D4 对称开局库**：内置 13,386 条零依赖静态开局库 + 可选外挂 `GBK1` 二进制不对称多分支开局库（`--book data/books/renju-asym-p20-wide.gbook`，150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN`）。
-- **满血弈心 2017（4 线程 + 512MB Hash + 开局库）1000ms 4t 实测战绩**（0 `protocol_error`）：
-  - **100 局未见过脱库均衡开局（`course-balanced-v08`，1000ms 4t，无外挂库）**：**64 胜 36 负（64.0%，95% CI `[56%, 72%]`，等效 +100 Elo）**，执黑 32/50、执白 32/50，中后盘 5~6 手 66.7%，均深 12.94 / `seldepth` 33.58。
-  - **50 局 3s 正式步时脱库压测（`course-balanced-v08`，3000ms 4t / 256MB TT，无外挂库）**：**28 胜 22 负（56.0%，`WW=5 / WL=18 / LL=2`）**，执黑 13/25、执白 **15/25（60.0%）**，均深 **15.35（中位 15）** / `seldepth` 38.29 / **1,502.4k NPS**，0 超时。
-  - **52 局连珠 26 定式（`renju-26` + 15 万宽版库，1000ms 4t）**：**38 胜 14 负（73.1%，95% CI `[63.5%, 82.7%]`，等效 +174 Elo，`WW=12 / WL=14 / LL=0` 零双杀）**，执黑 23/26（88.5%）、执白 15/26（57.7%），搜索步 NPS 1,543.4k / 耗时中位数 8.0 ms。
+### 核心特性一览（Stage 20 已实测通过）
+- **自研 `Mix192-P4-SP64` 量化 NNUE 神经网络**（[nn.c](src/ai/nn.c)、[model.py](training/model.py)）：192 维 9 格线型增量特征 + 双尺度 4-Phase 估值头（`384→128→64→1`）+ 64 通道 5×5 对称环空间卷积策略头；基于 **521.9 万条**严格 D4 互斥高质量对局（含 48.2 万条 Rapfi Multi-PV 5 软标签与本方中后盘错题靶向样本，全程 FP32 安全 Hybrid Soft-Policy KL Loss + P2/P3 加权 + `12+4` 余弦退火 / Dropout / EMA / QAT，`mix192-p4-stage20.npz`）训练，C 端与 Python 参考实现 **300/300 局面 bit-exact 一致**（250ms 1t 同搜索代码纯权重 SPRT 200 局 **`+31.4 Elo`，NPS 零掉速**）。
+- **零精度损失极速推理底座**：`int16` 寄存器合并增量更新 + 激活态 `uint8_t cell_h` 缓存 + AVX-512 VNNI / 256 位 AVX-VNNI `vpdpbusd` 单指令 64 路空间卷积 + Value MLP 4 路寄存器展开 + **Lazy NN Update（延迟增量更新）**，三轨两阶段 PGO 均通过 22/22 `ctest`（500ms 4t `renju-26` 基准：**1,444k NPS** AVX-512 VNNI [vs 非 PGO +9.5%] / **1,359k NPS** AVX-VNNI / **1,250k NPS** AVX2）。
+- **现代多核搜索 + 持久化 DF-PN 算杀**：Lazy SMP 多线程共享 C11 原子持久化置换表（最高 1024 MiB）+ 3 号线程并行 14.6MB 持久化表 DF-PN 深杀（1s/3s 分档预算，防无效进攻抢算力）+ 主线程 `safe_move` 兜底防守 VCT 验毒与 4 阵眼回灌 + PV `ply<=28` 补搜与 `-12000` 钳位隔离 + ProbCut / Singular Extension / 威胁分级 LMR / PV 叶子零 NN 极速 VCF。
+- **双层 D4 对称开局库**：内置 13,386 条零依赖静态开局库（`<2000ms` 启用，3s 长步时优先深搜自算）+ 可选外挂 `GBK1` 二进制不对称多分支开局库（`--book data/books/renju-asym-p20-wide.gbook`，150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN`）。
+- **满血弈心 2017（4 线程 + 512MB Hash + 开局库）实测战绩**（Stage 20，`--jobs 2`，0 超时，0 `protocol_error`）：
+  - **50 局 3s 正式步时脱库压测（`course-balanced-v08`，3000ms 4t / 256MB TT，无外挂库）**：**31 胜 19 负（62.0%，95% CI `[52.0%, 72.0%]` 首次站上 50% 下界，等效 +85 Elo，`WW=7 / WL=17 / LL=1`）**，执黑 **16/25（64.0%）**、执白 **15/25（60.0%）**，较 Stage 19（`28-22 / 56.0%`）净涨 **+6.0%（+3 局）**，VCT 节点再降 `-23.2%`。
+  - **52 局连珠 26 定式（`renju-26` + 15 万宽版库，1000ms 4t）**：**39 胜 13 负（75.0%，95% CI `[61.5%, 86.5%]`，等效 +191 Elo，`WW=15 / WL=9 / LL=2`）**，执黑 **21/26（80.8%）**、执白 **18/26（69.2%）**，刷新历史最高纪录。
+  - **100 局未见过脱库均衡开局（`course-balanced-v08`，1000ms 4t，无外挂库）**：**63 胜 37 负（63.0%，95% CI `[54.0%, 72.0%]`，等效 +92 Elo，`WW=19 / WL=25 / LL=6`）**，执黑 33/50（66.0%）、执白 30/50（60.0%），与 Stage 19 基线（`64-36 / 64.0%`）稳健持平。
 
 详细演进路线与历代消融数据见 [项目规划](docs/PROJECT_PLAN.md)，历史基线与规则契约见 [课程参考说明](docs/COURSE_REFERENCE.md)、[评测工具说明](docs/EVALUATION.md) 与 [弈心对战报告](docs/YIXIN_EVALUATION.md)。
 
@@ -28,21 +28,37 @@ ctest --test-dir build --output-on-failure -C Release
 .\build\gomoku.exe --mode course
 ```
 
-### 2. 高性能双轨与 PGO 反馈优化构建（推荐实战）
+### 2. 高性能三轨 SIMD 与两阶段 PGO 编译（纯 CMake，零 Python 依赖）
+
+三轨 SIMD 通过 CMake 选项切换（均默认开启 LTO）：
+- 台式机满血轨（Zen 4/5、支持 AVX-512 机型）：`-DGOMOKU_ENABLE_AVX512=ON`
+- Intel 12~14 代 / Core Ultra 满血轨（如 i9-14900HX）：`-DGOMOKU_ENABLE_AVX512=OFF -DGOMOKU_ENABLE_AVXVNNI=ON`
+- 通用兼容轨（纯 AVX2）：默认即可（两者均为 `OFF`）
+
+纯原生 CMake 两阶段 PGO 编译步骤（以 AVX-512 轨为例，替换对应 SIMD 参数即可切轨）：
 
 ```powershell
-# 台式机满血轨：AVX-512 VNNI + LTO + 两阶段 PGO（Zen 4/5、Intel 10 代+ 服务器/支持 AVX-512 机型）
-python tools/build_pgo.py --build-dir build-avx512-pgo --avx512 ON
+# 1) 构建插桩版本（-fprofile-generate）
+cmake -S . -B build-avx512-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DGOMOKU_ENABLE_AVX512=ON -DGOMOKU_ENABLE_LTO=ON -DGOMOKU_PGO=GENERATE
+cmake --build build-avx512-pgo --config Release --target gomoku gomoku_nn_tests
 
-# Intel 12~14 代 / Core Ultra 满血轨（如 i9-14900HX）：256 位 AVX-VNNI + LTO + 两阶段 PGO
-python tools/build_pgo.py --build-dir build-avxvnni-pgo --avx512 OFF --avxvnni ON --bench-baseline build-avx2-pgo/gomoku.exe
+# 2) 直接运行原生 C 程序采集真实搜索与 NN 分支剖析数据（.gcda）
+.\build-avx512-pgo\gomoku.exe --mode selfplay --rules course2025 --eval nn --modern-search 1 --threads 4 --tt-mb 64 --time-ms 150 --depth 32 --stats 0
+.\build-avx512-pgo\gomoku.exe --mode bench --rules course2025 --eval nn --modern-search 1 --threads 4 --tt-mb 64 --depth 11
+.\build-avx512-pgo\gomoku_nn_tests.exe
 
-# 通用兼容满血轨：纯 AVX2 + LTO + 两阶段 PGO（无 VNNI 老机型适用）
-python tools/build_pgo.py --build-dir build-avx2-pgo --avx512 OFF --bench-baseline build/gomoku.exe
+# 3) 基于采集的剖析数据重新编译最终产物（-fprofile-use + LTO）
+cmake -S . -B build-avx512-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DGOMOKU_ENABLE_AVX512=ON -DGOMOKU_ENABLE_LTO=ON -DGOMOKU_PGO=USE
+cmake --build build-avx512-pgo --config Release
 
 # 带 15 万条外挂开局库启动课程对战（默认 4 线程、NN 评估、现代搜索）
 .\build-avx512-pgo\gomoku.exe --mode course --book data/books/renju-asym-p20-wide.gbook --tt-mb 256
 ```
+
+> 可选开发辅助：本地如已安装 Python 3，也可用 `tools/build_pgo.py` 自动串联上述三步（该脚本仅封装 `cmake` 与原生 `gomoku.exe` 调用，不是编译或运行依赖，且仅使用公开连珠 26 定式采样）：
+> `python tools/build_pgo.py --build-dir build-avx512-pgo --avx512 ON`（或 `--avx512 OFF --avxvnni ON` / `--avx512 OFF`）。
 
 如果没有 Ninja，可在新的构建目录使用 MinGW Makefiles（`-G "MinGW Makefiles"`）；Linux/macOS 可直接使用默认 Makefile 生成器（时钟与 pthread 线程适配代码已提供，目前主要在 Windows/MinGW 实测验证）。
 
@@ -311,4 +327,4 @@ C 测试覆盖棋盘边界、落子撤销、四方向胜负、长连差异、终
 
 工具测试还覆盖进程崩溃、超时、非法输出、过长输出、stderr 排空、异常棋谱标识、截断对局、开局去重和数据划分。课程性能及版本比赛结果见 [v0.5.2 验证报告](docs/VALIDATION_V052.md)，无禁手历史结果见 [v0.4 报告](docs/VALIDATION.md)；尚未接入学校裁判或与其他学生程序实战。
 
-当前全量注册 **22 组 CTest**（`ctest --test-dir build --output-on-failure -C Release`），覆盖规则/禁手差分核对、增量状态与 Lazy NN 一致性、C 端与 Python 量化参考 **300/300 bit-exact `nn_parity`**、DF-PN 算杀、VCF 证明、协议集成以及弈心/Rapfi 适配器单测（`build/`、`build-avx2-pgo/`、`build-avxvnni-pgo/`、`build-avx512/`、`build-avx512-pgo/` 全五轨均 22/22 通过；500ms 4 线程实测 `AVX2+LTO+PGO = 1,432k NPS`，`AVX-VNNI+LTO+PGO = 1,525k NPS`，`AVX-512 VNNI+LTO+PGO = 1,606k NPS`）。历史基线与阶段报告见 [项目规划](docs/PROJECT_PLAN.md)、[v0.5.2 验证报告](docs/VALIDATION_V052.md) 和 [弈心对战报告](docs/YIXIN_EVALUATION.md)。
+当前全量注册 **22 组 CTest**（`ctest --test-dir build --output-on-failure -C Release`），覆盖规则/禁手差分核对、增量状态与 Lazy NN 一致性、C 端与 Python 量化参考 **300/300 bit-exact `nn_parity`**（`training/weights/mix192-p4-stage20.npz`）、DF-PN 算杀、VCF 证明、协议集成以及弈心/Rapfi 适配器单测（`build-avx2-pgo/`、`build-avxvnni-pgo/`、`build-avx512-pgo/` 三轨 PGO 均 22/22 通过；500ms 4 线程 `renju-26` 基准实测 `AVX-512 VNNI+LTO+PGO = 1,444k NPS` [vs 非 PGO +9.5%]，`AVX-VNNI+LTO+PGO = 1,359k NPS`，`AVX2+LTO+PGO = 1,250k NPS`）。历史基线与阶段报告见 [项目规划](docs/PROJECT_PLAN.md)、[v0.5.2 验证报告](docs/VALIDATION_V052.md) 和 [弈心对战报告](docs/YIXIN_EVALUATION.md)。

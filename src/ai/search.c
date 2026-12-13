@@ -15,7 +15,7 @@
 #define AI_MAX_VCT_REJECTIONS 12
 #define AI_VERIFY_VCF_DEPTH 8
 #define AI_VERIFY_VCF_NODES 20000
-#define AI_MAX_PLY (AI_MAX_DEPTH + 24)
+#define AI_MAX_PLY (AI_MAX_DEPTH + 48)
 #define AI_MAX_THREADS 16
 
 typedef struct { Move move; int priority; } Candidate;
@@ -713,7 +713,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
                                           ply + 1, extensions, 1, !cut_node, hash_move, move_none(), &pc_child_best);
                         position_unmake(position, &pc_undo);
                         if (search->budget.aborted) return 0;
-                        if (pc_score >= prob_beta && pc_score < 20000) {
+                        if (pc_score >= prob_beta && pc_score < 11000) {
                             if (search->table && use_tt)
                                 tt_store(search->table, key, prob_depth + 1, extensions, ply, pc_score, TT_LOWER, hash_move);
                             return pc_score;
@@ -741,7 +741,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
              * so only genuinely unique moves (by >= 120*depth) extend, while redundant cut moves multi-cut. */
             if (depth >= 8 && extensions > 4 && tt_hit && entry.depth >= depth - 3 &&
                 (entry.bound == TT_LOWER || entry.bound == TT_EXACT) &&
-                tt_val < 20000 && tt_val > -20000) {
+                tt_val < 11000 && tt_val > -11000) {
                 int se_beta = tt_val - 120 * depth;
                 int se_depth = (depth - 1) / 2;
                 Move se_best = move_none();
@@ -986,11 +986,11 @@ search_moves_with_hash:
                     if (tried_hash) already_searched[hash_move.row * GOMOKU_MAX_SIZE + hash_move.col] = 1;
                     continue;
                 }
-                /* PV 线 (ply <= 14) 或近根 (ply <= 4 && depth <= 4) 因 cap 截断算出必败时按需补搜剩余合法防点，
-                 * 彻底杜绝深层截断负杀倒灌为 +2398x 幻觉分误导 PV，同时保持非 PV 零补搜开销！ */
+                /* PV 线 (ply <= 28) 或近根 (ply <= 4 && depth <= 4) 因 cap 截断算出必败时按需补搜剩余合法防点，
+                 * 彻底杜绝 3s 深层截断负杀倒灌为 +2398x 幻觉分误导 PV，同时保持非 PV 零补搜开销！ */
                 if (modern && !has_skip && !full_expanded && list.truncated && best < -AI_MATE_SCORE / 2 && alpha < beta &&
                     !list.own_wins && !list.enemy_wins && depth > 0 &&
-                    ((is_pv && ply <= 20) || (depth <= 4 && ply <= 4))) {
+                    ((is_pv && ply <= 28) || (depth <= 4 && ply <= 4))) {
                     full_expanded = 1;
                     pass_allow_prune = 0;
                     generate_and_select_moves(search, side, &list, ply, depth, is_pv, 1);
@@ -1002,8 +1002,8 @@ search_moves_with_hash:
             }
             if (modern && !full_expanded && list.truncated && best < -AI_MATE_SCORE / 2) {
                 /* 深层被 cap 截断的疑似负杀：钳位为带 ply 梯度的重度劣势分并仅存 TT_UPPER，
-                 * 彻底杜绝向上传染假必胜（+Mate）同时保留抵抗距离区分度与零补搜开销！ */
-                best = -24000 + ply;
+                 * 避免高于正常估值范围过多的 +2397x 假优诱饵，同时保留抵抗距离区分度与零补搜开销。 */
+                best = -12000 + ply;
                 if (search->table && use_tt)
                     tt_store(search->table, key, depth, extensions, ply, best, TT_UPPER, *best_move);
                 return best;
@@ -1090,9 +1090,9 @@ static int loses_to_vct_budgeted(Search *search, Stone side, Move move,
  * next re-search prioritizes counter-occupying the threat nexus. */
 static void record_vct_defense_hotspots(Search *search, const VcfResult *proof)
 {
-    static const int bonuses[3] = {3000000, 1500000, 800000};
+    static const int bonuses[4] = {3000000, 1800000, 1000000, 600000};
     int k;
-    for (k = 0; k < 3; ++k) {
+    for (k = 0; k < 4; ++k) {
         int idx = 2 * k;
         Move m;
         if (idx >= proof->length) break;
@@ -1215,25 +1215,42 @@ static void smp_worker_run(SmpWorker *w)
         int vct_d = 18;
         uint64_t vct_n = 1500000u;
         uint64_t vct_t = 280u;
-        /* 自适应算杀预算：1s 快棋保持 18层/1.5M/<=280ms 不抢占主搜索；
-         * 3s+ 实战自动放宽至 22层/4.5M~8M/<=1500ms，充分发挥长时深杀优势。 */
-        if (tlim > 1200u) {
-            vct_d = tlim >= 2500u ? 22 : 20;
-            vct_n = 1500000u * (tlim / 1000u);
-            if (vct_n > 8000000u) vct_n = 8000000u;
-            vct_t = tlim * 45u / 100u;
-            if (vct_t > 1500u) vct_t = 1500u;
+        /* 自适应算杀预算：1s 快棋保持 18层/1.5M/<=280ms；
+         * 3s+ 实战避免无效进攻长耗饿死主搜索：优势局 20层/2.2M/<=600ms，
+         * 均势/劣势局 18层/1.0M/<=250ms，中后期守势 16层/300k/<=80ms，
+         * 尽快汇入多核主搜索释放全部 4 核深度。 */
+        if (tlim >= 2500u) {
+            if (sp->position.board.move_count >= 24 && w->root_eval < -300) {
+                vct_d = 16;
+                vct_n = 300000u;
+                vct_t = 80u;
+            } else if (w->root_eval >= 400) {
+                vct_d = 20;
+                vct_n = 2200000u;
+                vct_t = 600u;
+            } else {
+                vct_d = 18;
+                vct_n = 1000000u;
+                vct_t = 250u;
+            }
+        } else if (tlim > 1200u) {
+            vct_d = 18;
+            vct_n = 1600000u;
+            vct_t = 400u;
+            if (sp->position.board.move_count >= 24 && w->root_eval < -300) {
+                vct_n = 300000u;
+                vct_t = 80u;
+            }
         } else if (tlim > 0u) {
             uint64_t scaled = tlim * 28u / 100u;
             if (scaled < vct_t) vct_t = scaled;
             if (vct_t < 40u) vct_t = 40u;
-        }
-        /* 中后期守势 (move_count >= 24 && root_eval < -300)：缩短无效进攻 VCT，尽快转入主搜索协同防守。 */
-        if (sp->position.board.move_count >= 24 && w->root_eval < -300) {
-            vct_t = vct_t / 3u;
-            vct_n = vct_n / 3u;
-            if (vct_t < 40u) vct_t = 40u;
-            if (vct_n < 300000u) vct_n = 300000u;
+            if (sp->position.board.move_count >= 24 && w->root_eval < -300) {
+                vct_t = vct_t / 3u;
+                vct_n = vct_n / 3u;
+                if (vct_t < 40u) vct_t = 40u;
+                if (vct_n < 300000u) vct_n = 300000u;
+            }
         }
         vct_search_with_table(&sp->position, w->side, &sp->budget, vct_d, vct_n, vct_t, w->vct_table, &proof);
         w->stats.vct_nodes += proof.nodes;
@@ -1356,11 +1373,13 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     sp->safe_move = move_none();
     init_search_heuristics(sp);
     if (limits->now_ms) sp->budget.started = limits->now_ms(limits->clock_context);
-    /* External or embedded D4-symmetric Renju opening book for timed modern course play (<0.1ms). */
+    /* External or embedded D4-symmetric Renju opening book for timed modern course play (<0.1ms).
+     * Under long thinking times (>=2000ms), skip the legacy static embedded book so deep 18-ply
+     * search decides instead; external high-depth .gbook remains always active when loaded. */
     if (limits->use_modern_search && limits->time_limit_ms > 0) {
         Move book_move;
         int hit = external_book_lookup(board, side, rules, &book_move);
-        if (!hit && board->move_count <= 10)
+        if (!hit && board->move_count <= 10 && limits->time_limit_ms < 2000u)
             hit = opening_book_lookup(board, side, rules, &book_move);
         if (hit) {
             result->move = book_move;

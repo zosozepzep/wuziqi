@@ -90,6 +90,19 @@ class Parsing(unittest.TestCase):
         self.assertIsNone(dataset.parse_line("15,Renju,H8G9,3,H9(5)"))
         self.assertEqual(dataset.parse_line("15,Renju,H8,0,H9(-99999)").eval, -30000)
 
+    def test_multipv_lines(self):
+        sample = dataset.parse_line("15,Renju,H8I8J9,0,H9(-187)|I10(-248)|J10(-283)|I9(-29970)|K9(-319)\n")
+        self.assertIsNotNone(sample)
+        self.assertEqual(sample.move, (8, 7))
+        self.assertEqual(sample.eval, -187)
+        self.assertEqual(len(sample.top_moves), 5)
+        self.assertEqual(sample.top_moves[1], (9, 8))
+        self.assertEqual(sample.top_evals[3], -29970)
+        # Duplicate or occupied secondary candidates are filtered out cleanly
+        dedup = dataset.parse_line("15,Renju,H8I8,2,J9(100)|H8(50)|J9(40)|K9(30)")
+        self.assertEqual(dedup.top_moves, ((8, 9), (8, 10)))
+        self.assertEqual(dedup.top_evals, (100, 30))
+
     def test_sample_file(self):
         games, stats = load()
         self.assertEqual(stats["bad_lines"], 2)

@@ -41,38 +41,103 @@ def _build_d4_tables(size=15, device="cpu"):
     return torch.from_numpy(src_for_new).to(device), torch.from_numpy(new_for_src).to(device)
 
 
-def apply_d4(board, move, sym, src_for_new, new_for_src):
-    """Apply per-sample D4 symmetry indices sym [B] in 0..7 to board [B, H, W] and move [B]."""
+MAX_TOPK = 5
+
+
+def apply_d4(board, move, sym, src_for_new, new_for_src, top_moves=None):
+    """Apply per-sample D4 symmetry indices sym [B] in 0..7 to board [B, H, W], move [B],
+    and optional top_moves [B, K] (preserving -1 padding)."""
     batch, h, w = board.shape
     flat = board.reshape(batch, h * w)
     aug_board = torch.gather(flat, 1, src_for_new[sym]).reshape(batch, h, w)
     aug_move = new_for_src[sym, move]
-    return aug_board, aug_move
+    if top_moves is None:
+        return aug_board, aug_move
+    valid = top_moves >= 0
+    safe_tm = top_moves.clamp(min=0)
+    mapped = new_for_src[sym.unsqueeze(1), safe_tm]
+    aug_top = torch.where(valid, mapped, top_moves)
+    return aug_board, aug_move, aug_top
 
 
 def load(paths, device):
-    """Concatenate data sets; each keeps its own train/validation split."""
-    keys = ("board", "side", "move", "result", "eval", "split")
-    parts = {key: [] for key in keys}
+    """Concatenate data sets; each keeps its own train/validation split.
+    Automatically pads legacy single-PV datasets with top_count=1 so single-PV and
+    Multi-PV datasets can be freely mixed."""
+    base_keys = ("board", "side", "move", "result", "eval", "split")
+    parts = {key: [] for key in base_keys + ("top_moves", "top_evals", "top_count")}
     for path in paths:
         with np.load(path) as data:
-            for key in keys:
+            for key in base_keys:
                 parts[key].append(data[key])
+            n = len(data["move"])
+            if "top_moves" in data.files and "top_evals" in data.files and "top_count" in data.files:
+                parts["top_moves"].append(data["top_moves"])
+                parts["top_evals"].append(data["top_evals"])
+                parts["top_count"].append(data["top_count"])
+            else:
+                tm = np.full((n, MAX_TOPK), -1, dtype=np.int16)
+                te = np.full((n, MAX_TOPK), -32000, dtype=np.int16)
+                tm[:, 0] = data["move"]
+                te[:, 0] = data["eval"]
+                parts["top_moves"].append(tm)
+                parts["top_evals"].append(te)
+                parts["top_count"].append(np.ones(n, dtype=np.uint8))
     return {key: torch.from_numpy(np.concatenate(value)).to(device) for key, value in parts.items()}
 
 
-def losses(model, data, index, result_weight, d4_tables=None, generator=None):
+def losses(model, data, index, result_weight, d4_tables=None, generator=None,
+           soft_policy_alpha=0.0, soft_policy_temp=120.0, late_weight=1.0):
     board = data["board"][index]
     move = data["move"][index].long()
+    use_soft = soft_policy_alpha > 0.0 and "top_moves" in data
+    top_moves = data["top_moves"][index].long() if use_soft else None
     if d4_tables is not None:
         sym = torch.randint(0, 8, (len(index),), device=board.device, generator=generator)
-        board, move = apply_d4(board, move, sym, d4_tables[0], d4_tables[1])
+        if use_soft:
+            board, move, top_moves = apply_d4(board, move, sym, d4_tables[0], d4_tables[1], top_moves)
+        else:
+            board, move = apply_d4(board, move, sym, d4_tables[0], d4_tables[1])
     logit, policy = model(board, data["side"][index])
-    result = data["result"][index].float()
-    teacher = torch.sigmoid(data["eval"][index].float() / EVAL_SCALE)
-    target = result_weight * result + (1 - result_weight) * teacher
-    return (F.binary_cross_entropy_with_logits(logit, target), F.cross_entropy(policy, move),
-            logit, policy, result, move)
+    with torch.amp.autocast("cuda", enabled=False):
+        logit_f = logit.float()
+        policy_f = policy.float()
+        result = data["result"][index].float()
+        teacher = torch.sigmoid(data["eval"][index].float() / EVAL_SCALE)
+        target = result_weight * result + (1 - result_weight) * teacher
+        val_vec = F.binary_cross_entropy_with_logits(logit_f, target, reduction="none")
+        pol_hard = F.cross_entropy(policy_f, move, reduction="none")
+        if use_soft:
+            top_evals = data["top_evals"][index].float()
+            top_count = data["top_count"][index]
+            valid = top_moves >= 0
+            # Zero out clearly losing mate blunders (<= -20000) when the best move is not a forced loss.
+            best_not_mate_loss = (top_evals[:, :1] > -20000.0)
+            valid = valid & (~(best_not_mate_loss & (top_evals <= -20000.0)))
+            valid[:, 0] = True
+            masked_eval = top_evals.masked_fill(~valid, -1e9)
+            row_max = masked_eval.max(dim=1, keepdim=True).values
+            rel_eval = (masked_eval - row_max) / max(1.0, float(soft_policy_temp))
+            rel_eval = rel_eval.masked_fill(~valid, -1e9)
+            q = torch.softmax(rel_eval, dim=1)
+            log_p = F.log_softmax(policy_f, dim=1)
+            gathered_log_p = torch.gather(log_p, 1, top_moves.clamp(min=0))
+            soft_terms = torch.where(valid, -q * gathered_log_p, torch.zeros_like(q))
+            soft_ce = soft_terms.sum(dim=1)
+            has_multi = top_count > 1
+            pol_vec = torch.where(has_multi, soft_policy_alpha * soft_ce + (1.0 - soft_policy_alpha) * pol_hard, pol_hard)
+        else:
+            pol_vec = pol_hard
+        if late_weight != 1.0:
+            mc = (board != 0).sum(dim=(1, 2))
+            w = torch.where(mc > 32, torch.full_like(val_vec, float(late_weight)), torch.ones_like(val_vec))
+            w = w / w.mean().clamp(min=1e-6)
+            val_loss = (val_vec * w).mean()
+            pol_loss = (pol_vec * w).mean()
+        else:
+            val_loss = val_vec.mean()
+            pol_loss = pol_vec.mean()
+    return (val_loss, pol_loss, logit_f, policy_f, result, move)
 
 
 @torch.no_grad()
@@ -139,6 +204,12 @@ def main():
     parser.add_argument("--dropout", type=float, default=0.0, help="value MLP dropout during FP training")
     parser.add_argument("--ema-decay", type=float, default=0.0, help="EMA weight decay (0 disables EMA)")
     parser.add_argument("--qat-lr-scale", type=float, default=0.12, help="QAT initial lr multiplier relative to --lr")
+    parser.add_argument("--soft-policy-alpha", type=float, default=0.0,
+                        help="blend weight for Multi-PV soft policy KL loss on samples with top_count > 1")
+    parser.add_argument("--soft-policy-temp", type=float, default=120.0,
+                        help="temperature in centipawn-like Rapfi eval units for Multi-PV soft policy")
+    parser.add_argument("--late-weight", type=float, default=1.0,
+                        help="sample loss multiplier for mid/late-game positions (move_count > 32)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--d4-aug", action="store_true", help="random 8-fold D4 board symmetry augmentation during training")
     parser.add_argument("--amp", action="store_true", help="use bfloat16 autocast on CUDA during non-QAT epochs")
@@ -202,9 +273,15 @@ def main():
                 part = order[start:start + args.batch]
                 active_opt.zero_grad(set_to_none=True)
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
-                    value_loss, policy_loss = losses(model, data, part, args.result_weight,
-                                                     d4_tables=d4_tables, generator=generator)[:2]
+                    value_loss, policy_loss = losses(
+                        model, data, part, args.result_weight,
+                        d4_tables=d4_tables, generator=generator,
+                        soft_policy_alpha=args.soft_policy_alpha,
+                        soft_policy_temp=args.soft_policy_temp,
+                        late_weight=args.late_weight)[:2]
                     total_loss = args.value_weight * value_loss + policy_loss
+                if not torch.isfinite(total_loss):
+                    raise RuntimeError(f"Non-finite loss at epoch {epoch + 1}: val={value_loss.item()} pol={policy_loss.item()}")
                 total_loss.backward()
                 active_opt.step()
                 active_sched.step()
