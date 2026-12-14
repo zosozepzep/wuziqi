@@ -67,41 +67,7 @@ static void neighbors_change_narrow(SearchPosition *position, Move move, int del
 
 static void neighbors_change(SearchPosition *position, Move move, int delta)
 {
-    int size = position->board.size;
-    int r0 = move.row - 2, r1 = move.row + 2;
-    int c0 = move.col - 2, c1 = move.col + 2;
-    int wr0 = move.row - 3, wr1 = move.row + 3;
-    int wc0 = move.col - 3, wc1 = move.col + 3;
-    int r, c, d;
-    static const int line4_off[8][2] = {
-        {0, -4}, {0, 4}, {-4, 0}, {4, 0},
-        {-4, -4}, {4, 4}, {-4, 4}, {4, -4}
-    };
-    if (r0 < 0) r0 = 0;
-    if (r1 >= size) r1 = size - 1;
-    if (c0 < 0) c0 = 0;
-    if (c1 >= size) c1 = size - 1;
-    for (r = r0; r <= r1; ++r) {
-        unsigned short *row_ptr = position->neighbors + r * GOMOKU_MAX_SIZE;
-        for (c = c0; c <= c1; ++c)
-            row_ptr[c] = (unsigned short)(row_ptr[c] + delta);
-    }
-    if (wr0 < 0) wr0 = 0;
-    if (wr1 >= size) wr1 = size - 1;
-    if (wc0 < 0) wc0 = 0;
-    if (wc1 >= size) wc1 = size - 1;
-    for (r = wr0; r <= wr1; ++r) {
-        unsigned short *row_ptr = position->neighbors_wide + r * GOMOKU_MAX_SIZE;
-        for (c = wc0; c <= wc1; ++c)
-            row_ptr[c] = (unsigned short)(row_ptr[c] + delta);
-    }
-    for (d = 0; d < 8; ++d) {
-        r = move.row + line4_off[d][0];
-        c = move.col + line4_off[d][1];
-        if (r >= 0 && r < size && c >= 0 && c < size)
-            position->neighbors_wide[r * GOMOKU_MAX_SIZE + c] =
-                (unsigned short)(position->neighbors_wide[r * GOMOKU_MAX_SIZE + c] + delta);
-    }
+    neighbors_change_narrow(position, move, delta);
 }
 
 static int wins_at(SearchPosition *position, Move move, Stone side)
@@ -120,11 +86,23 @@ static int wins_at(SearchPosition *position, Move move, Stone side)
     return result_winner(result) == side;
 }
 
-static void update_threat_color(SearchPosition *position, Move move, int color, PositionUndo *undo)
+static void update_threat_color(SearchPosition *position, Move move, int color, PositionUndo *undo, int use_nn_filter)
 {
     int index = offset(move);
-    int value = wins_at(position, move, (Stone)(color + 1));
     int prev = position->wins[color][index];
+    int value;
+    if (use_nn_filter) {
+        unsigned win_bit = color == 0 ? NN_FLAG_BLACK_WIN : NN_FLAG_WHITE_WIN;
+        if (!(nn_cell_flags(&position->nn, move) & win_bit)) {
+            if (prev) {
+                --position->win_count[color];
+                position->wins[color][index] = 0;
+                if (undo) undo->win_changes[undo->win_change_count++] = (unsigned short)((color << 9) | index);
+            }
+            return;
+        }
+    }
+    value = wins_at(position, move, (Stone)(color + 1));
     if (value != prev) {
         position->win_count[color] += value - prev;
         position->wins[color][index] = (unsigned char)value;
@@ -134,8 +112,46 @@ static void update_threat_color(SearchPosition *position, Move move, int color, 
 
 static void update_threat(SearchPosition *position, Move move)
 {
-    update_threat_color(position, move, 0, NULL);
-    update_threat_color(position, move, 1, NULL);
+    update_threat_color(position, move, 0, NULL, 0);
+    update_threat_color(position, move, 1, NULL, 0);
+}
+
+static void update_wins_after_place(SearchPosition *position, Move move, Stone side,
+                                    PositionUndo *undo, int use_nn_filter)
+{
+    int size = position->board.size;
+    int move_idx = offset(move);
+    int color = side - 1;
+    int direction;
+    /* Placed cell is no longer empty: clear any cached win for either color. */
+    if (position->wins[0][move_idx]) {
+        position->wins[0][move_idx] = 0;
+        --position->win_count[0];
+        undo->win_changes[undo->win_change_count++] = (unsigned short)move_idx;
+    }
+    if (position->wins[1][move_idx]) {
+        position->wins[1][move_idx] = 0;
+        --position->win_count[1];
+        undo->win_changes[undo->win_change_count++] = (unsigned short)((1u << 9) | (unsigned)move_idx);
+    }
+    /* Only empty cells within +-5 along the four lines can change win status for `side`. */
+    for (direction = 0; direction < 4; ++direction) {
+        int dr = pos_dir[direction][0];
+        int dc = pos_dir[direction][1];
+        int step;
+        for (step = -5; step <= 5; ++step) {
+            int r, c;
+            Move point;
+            if (step == 0) continue;
+            r = move.row + step * dr;
+            c = move.col + step * dc;
+            if (r < 0 || r >= size || c < 0 || c >= size) continue;
+            if (position->board.cells[r][c] != STONE_EMPTY) continue;
+            point.row = r;
+            point.col = c;
+            update_threat_color(position, point, color, undo, use_nn_filter);
+        }
+    }
 }
 
 void position_init(SearchPosition *position, const Board *board, const RuleSet *rules,
@@ -241,40 +257,7 @@ void position_make(SearchPosition *position, Move move, Stone side, PositionUndo
             ++position->stats->line_updates;
         }
     }
-    if (position->cache_wins) {
-        int size = position->board.size;
-        int move_idx = offset(move);
-        int color = side - 1;
-        /* Placed cell is no longer empty: clear any cached win for either color. */
-        if (position->wins[0][move_idx]) {
-            position->wins[0][move_idx] = 0;
-            --position->win_count[0];
-            undo->win_changes[undo->win_change_count++] = (unsigned short)move_idx;
-        }
-        if (position->wins[1][move_idx]) {
-            position->wins[1][move_idx] = 0;
-            --position->win_count[1];
-            undo->win_changes[undo->win_change_count++] = (unsigned short)((1u << 9) | (unsigned)move_idx);
-        }
-        /* Only empty cells within +-5 along the four lines can change win status for `side`. */
-        for (direction = 0; direction < 4; ++direction) {
-            int dr = pos_dir[direction][0];
-            int dc = pos_dir[direction][1];
-            int step;
-            for (step = -5; step <= 5; ++step) {
-                int r, c;
-                Move point;
-                if (step == 0) continue;
-                r = move.row + step * dr;
-                c = move.col + step * dc;
-                if (r < 0 || r >= size || c < 0 || c >= size) continue;
-                if (position->board.cells[r][c] != STONE_EMPTY) continue;
-                point.row = r;
-                point.col = c;
-                update_threat_color(position, point, color, undo);
-            }
-        }
-    }
+    if (position->cache_wins) update_wins_after_place(position, move, side, undo, position->use_nn);
 }
 
 void position_unmake(SearchPosition *position, const PositionUndo *undo)
@@ -307,45 +290,13 @@ void position_unmake(SearchPosition *position, const PositionUndo *undo)
 
 void position_make_vcf(SearchPosition *position, Move move, Stone side, PositionUndo *undo)
 {
-    int direction;
     undo->move = move;
     undo->side = side;
     undo->win_change_count = 0;
     position->board.cells[move.row][move.col] = side;
     ++position->board.move_count;
     position->hash ^= stone_key(move, side);
-    if (position->cache_wins) {
-        int size = position->board.size;
-        int move_idx = offset(move);
-        int color = side - 1;
-        if (position->wins[0][move_idx]) {
-            position->wins[0][move_idx] = 0;
-            --position->win_count[0];
-            undo->win_changes[undo->win_change_count++] = (unsigned short)move_idx;
-        }
-        if (position->wins[1][move_idx]) {
-            position->wins[1][move_idx] = 0;
-            --position->win_count[1];
-            undo->win_changes[undo->win_change_count++] = (unsigned short)((1u << 9) | (unsigned)move_idx);
-        }
-        for (direction = 0; direction < 4; ++direction) {
-            int dr = pos_dir[direction][0];
-            int dc = pos_dir[direction][1];
-            int step;
-            for (step = -5; step <= 5; ++step) {
-                int r, c;
-                Move point;
-                if (step == 0) continue;
-                r = move.row + step * dr;
-                c = move.col + step * dc;
-                if (r < 0 || r >= size || c < 0 || c >= size) continue;
-                if (position->board.cells[r][c] != STONE_EMPTY) continue;
-                point.row = r;
-                point.col = c;
-                update_threat_color(position, point, color, undo);
-            }
-        }
-    }
+    if (position->cache_wins) update_wins_after_place(position, move, side, undo, 0);
 }
 
 void position_unmake_vcf(SearchPosition *position, const PositionUndo *undo)
@@ -366,8 +317,14 @@ void position_unmake_vcf(SearchPosition *position, const PositionUndo *undo)
 
 void position_make_vct(SearchPosition *position, Move move, Stone side, PositionUndo *undo)
 {
-    position_make_vcf(position, move, side, undo);
+    undo->move = move;
+    undo->side = side;
+    undo->win_change_count = 0;
+    position->board.cells[move.row][move.col] = side;
+    ++position->board.move_count;
+    position->hash ^= stone_key(move, side);
     if (position->use_nn) nn_update_raw(&position->nn, &position->board, move);
+    if (position->cache_wins) update_wins_after_place(position, move, side, undo, position->use_nn);
     if (position->incremental) neighbors_change_narrow(position, move, 1);
 }
 
@@ -431,7 +388,7 @@ int position_nearby_wide(const SearchPosition *position, Move move)
     };
     if (!position->board.move_count)
         return move.row == position->board.size / 2 && move.col == position->board.size / 2;
-    if (position->incremental) return position->neighbors_wide[offset(move)] != 0;
+    if (position->incremental && position->neighbors[offset(move)] != 0) return 1;
     for (dr = -3; dr <= 3; ++dr)
         for (dc = -3; dc <= 3; ++dc) {
             Move point = {move.row + dr, move.col + dc};

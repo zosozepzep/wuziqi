@@ -20,6 +20,11 @@
 typedef struct { Move move; int priority; } Candidate;
 typedef struct { Candidate candidates[GOMOKU_MAX_CELLS]; int count, own_wins, enemy_wins, truncated; } MoveList;
 typedef struct {
+    Move excluded[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS];
+    volatile int excluded_count;
+} SmpSharedExcluded;
+
+typedef struct {
     SearchPosition position;
     SearchBudget budget;
     TranspositionTable *table;
@@ -32,10 +37,15 @@ typedef struct {
     /* Root moves whose claimed win was refuted by an opponent VCF or VCT. */
     Move excluded[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS];
     int refutation_length[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS], excluded_count, root_exhausted;
+    /* Shared pointer so SMP workers immediately skip root moves rejected by main thread's VCT guard. */
+    SmpSharedExcluded *shared_excluded;
     /* Opponent VCT attack hotspots fed back to prioritize root counter-defense moves. */
     int root_defense_bonus[GOMOKU_MAX_SIZE][GOMOKU_MAX_SIZE];
     /* Last root move cleared by defensive VCT check. */
     Move safe_move;
+    int safe_move_proven;        /* 1 = VCF_NOT_FOUND (fully proved safe); 0 = VCF_UNKNOWN (eligible for 1 deeper recheck). */
+    int safe_move_checked_depth; /* Depth at which safe_move was last checked. */
+    int safe_move_rechecked;     /* Limit to at most 1 deeper recheck per distinct move. */
 } Search;
 
 typedef struct {
@@ -161,8 +171,12 @@ int budget_check(SearchBudget *budget)
         return 1;
     }
     limit = budget->soft_limit_ms ? budget->soft_limit_ms : budget->limits->time_limit_ms;
-    if (limit && budget->limits->now_ms(budget->limits->clock_context) -
-        budget->started >= limit) {
+    if (!limit) return 0;
+    /* Throttle OS clock syscalls in modern timed search (~0.2ms granularity, zero test impact). */
+    if (budget->limits->use_modern_search && !budget->limits->clock_context && limit >= 10u &&
+        (++budget->clock_ticks & 255u) != 0)
+        return 0;
+    if (budget->limits->now_ms(budget->limits->clock_context) - budget->started >= limit) {
         budget->aborted = 1;
         budget->stop = AI_STOP_TIME;
     }
@@ -234,6 +248,7 @@ static int move_creates_four_fast(const SearchPosition *position, Move move, Sto
     return evaluate_creates_four(&position->board, move, side);
 }
 
+static int root_excluded_count(const Search *search);
 static int root_excluded(const Search *search, Move move);
 
 static int move_blocks_enemy_lethal_fast(const SearchPosition *position, Move move, Stone side)
@@ -337,6 +352,106 @@ static void init_search_heuristics(Search *sp)
                 sp->countermove[i][r][c] = move_none();
 }
 
+/* When opponent already holds an open-three / double-four threat (a legal move creating >=2 win
+ * points), any non-counter-four reply outside the exact defense intersection loses immediately.
+ * Skipping irrelevant quiet moves both slashes branching factor (deepening seldepth) and avoids
+ * ~40 unnecessary 5x5 nn_policy evaluations at tactical nodes.
+ * For White threats (no fouls), exact on all ply>=1 nodes; for Black threats, apply on non-PV
+ * nodes so rare counter-foul traps remain visible along the PV. */
+static int try_generate_open_four_defense_moves(Search *search, Stone side, MoveList *list,
+                                                int ply, int is_pv)
+{
+    SearchPosition *position = &search->position;
+    Stone enemy = stone_other(side);
+    int size = position->board.size;
+    unsigned enemy_f = enemy == STONE_BLACK ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
+    unsigned own_f = side == STONE_BLACK ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
+    Move inter[GOMOKU_MAX_CELLS];
+    Move wins[GOMOKU_MAX_CELLS];
+    unsigned char added[GOMOKU_MAX_CELLS];
+    int inter_count = 0, found = 0, row, col, i;
+    if (ply <= 0 || !position->use_nn || !position->incremental || !position->cache_wins) return 0;
+    if (!(position->rules->capabilities & (RULES_LOCAL_LINES | RULES_STABLE_WIN_POINTS))) return 0;
+    if (enemy == STONE_BLACK && is_pv) return 0;
+    for (row = 0; row < size; ++row) {
+        const unsigned short *nb_row = position->neighbors + row * GOMOKU_MAX_SIZE;
+        for (col = 0; col < size; ++col) {
+            Move m;
+            PositionUndo undo;
+            int made;
+            if (!nb_row[col] || position->board.cells[row][col] != STONE_EMPTY) continue;
+            m.row = row;
+            m.col = col;
+            if (!(nn_cell_flags(&position->nn, m) & enemy_f)) continue;
+            if (!nn_cell_has_two_four_points(&position->nn, m, enemy)) continue;
+            if (!rules_is_legal(position->rules, &position->board, m, enemy)) continue;
+            position_make_vct(position, m, enemy, &undo);
+            made = position_wins(position, enemy, wins);
+            position_unmake_vct(position, &undo);
+            if (made < 2) continue;
+            if (!found) {
+                unsigned char seen[GOMOKU_MAX_CELLS] = {0};
+                int midx = m.row * GOMOKU_MAX_SIZE + m.col;
+                found = 1;
+                seen[midx] = 1;
+                inter[inter_count++] = m;
+                for (i = 0; i < made; ++i) {
+                    int widx = wins[i].row * GOMOKU_MAX_SIZE + wins[i].col;
+                    if (!seen[widx]) {
+                        seen[widx] = 1;
+                        inter[inter_count++] = wins[i];
+                    }
+                }
+            } else {
+                unsigned char req[GOMOKU_MAX_CELLS] = {0};
+                int kept = 0;
+                req[m.row * GOMOKU_MAX_SIZE + m.col] = 1;
+                for (i = 0; i < made; ++i) req[wins[i].row * GOMOKU_MAX_SIZE + wins[i].col] = 1;
+                for (i = 0; i < inter_count; ++i)
+                    if (req[inter[i].row * GOMOKU_MAX_SIZE + inter[i].col])
+                        inter[kept++] = inter[i];
+                inter_count = kept;
+                if (inter_count == 0) goto build_list;
+            }
+        }
+    }
+build_list:
+    if (!found) return 0;
+    memset(added, 0, sizeof(added));
+    for (i = 0; i < inter_count; ++i) {
+        Move m = inter[i];
+        int idx = m.row * GOMOKU_MAX_SIZE + m.col;
+        if (added[idx] || !rules_is_legal(position->rules, &position->board, m, side)) continue;
+        added[idx] = 1;
+        list->candidates[list->count].move = m;
+        list->candidates[list->count].priority = position_move_order(position, m, side);
+        ++list->count;
+    }
+    for (row = 0; row < size; ++row) {
+        const unsigned short *nb_row = position->neighbors + row * GOMOKU_MAX_SIZE;
+        for (col = 0; col < size; ++col) {
+            Move m;
+            int idx;
+            if (!nb_row[col] || position->board.cells[row][col] != STONE_EMPTY) continue;
+            idx = row * GOMOKU_MAX_SIZE + col;
+            if (added[idx]) continue;
+            m.row = row;
+            m.col = col;
+            if (!(nn_cell_flags(&position->nn, m) & own_f)) continue;
+            if (!rules_is_legal(position->rules, &position->board, m, side)) continue;
+            added[idx] = 1;
+            list->candidates[list->count].move = m;
+            list->candidates[list->count].priority = position_move_order(position, m, side);
+            ++list->count;
+        }
+    }
+    if (!list->count) return 0;
+    if (list->count > 1) sort_candidates(list->candidates, list->count);
+    list->truncated = 1;
+    search->budget.stats->generated_moves += (uint64_t)list->count;
+    return 1;
+}
+
 static void generate_and_select_moves(Search *search, Stone side, MoveList *list, int ply,
                                       int depth, int is_pv, int full_candidates)
 {
@@ -358,6 +473,10 @@ static void generate_and_select_moves(Search *search, Stone side, MoveList *list
                 list->candidates[list->count++].move = forced[i];
         return;
     }
+    if (limits->use_modern_search && !full_candidates &&
+        try_generate_open_four_defense_moves(search, side, list, ply, is_pv)) {
+        return;
+    }
     /* Collect nearby empty cells first; defer expensive legality checks until after static ordering. */
     {
         /* 仅在根节点 (ply == 0) 启用 4 格 square3_line4 视野，兼顾远距好手与深层满血吞吐。 */
@@ -377,7 +496,7 @@ static void generate_and_select_moves(Search *search, Stone side, MoveList *list
     sort_candidates(raw, raw_count);
     {
         int cap = full_candidates ? 0 : limits->max_candidates;
-        int excluded_root = (!ply && search->excluded_count);
+        int excluded_root = (!ply && root_excluded_count(search) > 0);
         int saw_any_legal = 0;
         int extra_fours_added = 0;
         int extra_four_limit = (limits->use_modern_search && !is_pv && depth == 1 &&
@@ -459,12 +578,44 @@ static void generate_and_select_moves(Search *search, Stone side, MoveList *list
     search->budget.stats->generated_moves += (uint64_t)list->count;
 }
 
+static int root_excluded_count(const Search *search)
+{
+    int n = search->excluded_count;
+    if (search->shared_excluded) {
+        int sn = search->shared_excluded->excluded_count;
+        if (sn > n) n = sn;
+    }
+    return n;
+}
+
 static int root_excluded(const Search *search, Move move)
 {
-    int i;
-    for (i = 0; i < search->excluded_count; ++i)
+    int i, n = search->excluded_count;
+    for (i = 0; i < n; ++i)
         if (move_equal(search->excluded[i], move)) return 1;
+    if (search->shared_excluded) {
+        int sn = search->shared_excluded->excluded_count;
+        if (sn > AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS)
+            sn = AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS;
+        for (i = 0; i < sn; ++i)
+            if (move_equal(search->shared_excluded->excluded[i], move)) return 1;
+    }
     return 0;
+}
+
+static void publish_root_excluded(Search *search, Move move, int ref_len)
+{
+    int idx = search->excluded_count;
+    search->excluded[idx] = move;
+    search->refutation_length[idx] = ref_len;
+    search->excluded_count = idx + 1;
+    if (search->shared_excluded && idx < AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS) {
+        search->shared_excluded->excluded[idx] = move;
+#if TT_USE_C11_ATOMIC
+        atomic_thread_fence(memory_order_release);
+#endif
+        search->shared_excluded->excluded_count = idx + 1;
+    }
 }
 
 static void score_dynamic_ordering(Search *search, Stone side, MoveList *list, int ply,
@@ -555,7 +706,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
     int i, score, original_alpha = alpha, best = -AI_MATE_SCORE;
     int modern = limits->use_modern_search;
     int is_pv = (beta - alpha) > 1;
-    int root_has_excluded = (!ply && search->excluded_count > 0);
+    int root_has_excluded = (!ply && root_excluded_count(search) > 0);
     int has_skip = (skip_move.row >= 0);
     int use_tt = (!root_has_excluded && !has_skip);
     int has_static_eval = 0, static_eval = 0, improving = 0;
@@ -787,7 +938,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
         generate_and_select_moves(search, side, &list, ply, depth, is_pv, 0);
         if (search->budget.aborted) return 0;
         if (!ply && search->root_exhausted) return -AI_MATE_SCORE;
-        if (!ply && search->excluded_count && !list.own_wins && list.enemy_wins) {
+        if (!ply && root_excluded_count(search) > 0 && !list.own_wins && list.enemy_wins) {
             int kept = 0;
             for (i = 0; i < list.count; ++i)
                 if (!root_excluded(search, list.candidates[i].move)) list.candidates[kept++] = list.candidates[i];
@@ -1060,29 +1211,31 @@ static uint64_t vct_allowance(const Search *search, uint64_t *time_cap)
     return cap;
 }
 
-/* Run a budgeted DF-PN defence check after `move`; returns 1 if opponent wins. */
-static int loses_to_vct_budgeted(Search *search, Stone side, Move move,
-                                 int vct_depth, uint64_t node_cap, uint64_t time_cap,
-                                 int *length, VcfResult *out_proof)
+/* Run a budgeted DF-PN defence check after `move`; returns VCF_WIN/VCF_NOT_FOUND/VCF_UNKNOWN. */
+static VcfStatus loses_to_vct_budgeted(Search *search, Stone side, Move move,
+                                       int vct_depth, uint64_t node_cap, uint64_t time_cap,
+                                       int *length, VcfResult *out_proof)
 {
     SearchPosition *position = &search->position;
     PositionUndo undo;
     VcfResult proof;
-    int lost = 0;
-    if (!node_cap || (search->budget.limits->time_limit_ms && !time_cap)) return 0;
+    VcfStatus status = VCF_UNKNOWN;
+    if (!node_cap || (search->budget.limits->time_limit_ms && !time_cap)) return VCF_UNKNOWN;
     position_make_vct(position, move, side, &undo);
     if (rules_after_move(position->rules, &position->board, move) == GAME_ONGOING) {
         vct_search(position, stone_other(side), &search->budget, vct_depth,
                    node_cap, time_cap, &proof);
         search->budget.stats->vct_nodes += proof.nodes;
+        status = proof.status;
         if (proof.status == VCF_WIN) {
-            lost = 1;
             *length = proof.length;
             if (out_proof) *out_proof = proof;
         }
+    } else {
+        status = VCF_NOT_FOUND;
     }
     position_unmake_vct(position, &undo);
-    return lost;
+    return status;
 }
 
 /* Feed opponent's winning VCT attacker hotspots back into root ordering so the
@@ -1110,7 +1263,7 @@ static void record_vct_defense_hotspots(Search *search, const VcfResult *proof)
 static int loses_to_vct(Search *search, Stone side, Move move, int *length)
 {
     uint64_t time_cap, cap = vct_allowance(search, &time_cap);
-    return loses_to_vct_budgeted(search, side, move, search->budget.limits->vct_depth, cap, time_cap, length, NULL);
+    return loses_to_vct_budgeted(search, side, move, search->budget.limits->vct_depth, cap, time_cap, length, NULL) == VCF_WIN;
 }
 
 /* Does the opponent have a proven VCF after side plays move? Leaves the
@@ -1201,6 +1354,9 @@ typedef struct {
     Move mate_move;
     int mate_score;
     int mate_depth;
+    Move best_move;
+    int best_score;
+    int best_depth;
 } SmpWorker;
 
 static void smp_worker_run(SmpWorker *w)
@@ -1266,9 +1422,20 @@ static void smp_worker_run(SmpWorker *w)
     depth = 1 + (sp->worker_id % 3);
     {
         int prev_score = 0;
+        int seen_excl = 0;
         while (depth <= w->max_depth && !(*w->shared_stop)) {
-            Move best = sp->principal_move;
+            Move best;
             int score;
+            int cur_excl = root_excluded_count(sp);
+            if (cur_excl != seen_excl) {
+                seen_excl = cur_excl;
+                if (sp->principal_move.row >= 0 && root_excluded(sp, sp->principal_move)) {
+                    sp->principal_move = move_none();
+                    prev_score = 0;
+                    if (depth > 5) depth = 5;
+                }
+            }
+            best = sp->principal_move;
             if (depth < 4 || prev_score >= AI_MATE_SCORE / 2 || prev_score <= -AI_MATE_SCORE / 2) {
                 score = negamax(sp, w->side, depth, -AI_MATE_SCORE, AI_MATE_SCORE, 0, w->root_ext, &best);
             } else {
@@ -1290,7 +1457,12 @@ static void smp_worker_run(SmpWorker *w)
                 }
             }
             if (sp->budget.aborted || *w->shared_stop) break;
-            if (best.row >= 0) sp->principal_move = best;
+            if (best.row >= 0 && !root_excluded(sp, best)) {
+                sp->principal_move = best;
+                w->best_move = best;
+                w->best_score = score;
+                w->best_depth = depth;
+            }
             prev_score = score;
             /* Worker 仅对 1~2 步铁杀立即拉闸停搜，远距选择性 Mate 交由主线程继续验证。 */
             if (score >= AI_MATE_SCORE - 3 && best.row >= 0) {
@@ -1347,6 +1519,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     int use_persistent_tt, root_ext, prev_score = 0, modern_vct = 0, vct_defense_exhausted = 0;
     int num_threads, num_workers = 0, w;
     volatile int shared_stop = 0;
+    SmpSharedExcluded shared_excluded;
     SmpWorker workers[AI_MAX_THREADS];
 #ifdef _WIN32
     HANDLE thread_handles[AI_MAX_THREADS];
@@ -1364,7 +1537,9 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     sp = (Search *)calloc(1, sizeof(*sp));
     if (!sp) return AI_NO_MOVE;
     memset(&local_table, 0, sizeof(local_table));
+    memset(&shared_excluded, 0, sizeof(shared_excluded));
     memset(workers, 0, sizeof(workers));
+    sp->shared_excluded = &shared_excluded;
     sp->budget.limits = limits;
     sp->budget.stats = result;
     sp->principal_move = move_none();
@@ -1539,11 +1714,13 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
             ws->budget.soft_limit_ms = sp->budget.soft_limit_ms;
             ws->budget.shared_stop = &shared_stop;
             ws->table = sp->table;
+            ws->shared_excluded = &shared_excluded;
             ws->principal_move = move_none();
             ws->safe_move = move_none();
             ws->worker_id = w + 1;
             init_search_heuristics(ws);
             workers[w].sp = ws;
+            workers[w].best_move = move_none();
             workers[w].side = side;
             workers[w].root_ext = root_ext;
             workers[w].max_depth = limits->max_depth;
@@ -1604,8 +1781,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                 Move fallback;
                 int has_verified_safe = (limits->use_modern_search && sp->safe_move.row >= 0 &&
                                          !root_excluded(sp, sp->safe_move));
-                sp->excluded[sp->excluded_count] = best;
-                sp->refutation_length[sp->excluded_count++] = length;
+                publish_root_excluded(sp, best, length);
                 ++result->verify_rejections;
                 fallback = has_verified_safe ? sp->safe_move : unrefuted_fallback(sp, side);
                 if (result->verify_rejections == AI_MAX_REJECTIONS || fallback.row < 0) {
@@ -1659,8 +1835,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
         if (limits->vct_depth && score >= -AI_MATE_SCORE / 2 && !move_equal(best, sp->safe_move)) {
             if (loses_to_vct(sp, side, best, &length)) {
                 Move fallback;
-                sp->excluded[sp->excluded_count] = best;
-                sp->refutation_length[sp->excluded_count++] = length;
+                publish_root_excluded(sp, best, length);
                 ++result->vct_rejections;
                 fallback = unrefuted_fallback(sp, side);
                 if (result->vct_rejections == AI_MAX_VCT_REJECTIONS || fallback.row < 0) {
@@ -1680,59 +1855,83 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
             sp->safe_move = best;
         } else if (modern_vct && !vct_defense_exhausted && depth >= 5 &&
                    score >= -AI_MATE_SCORE / 2 && score <= AI_MATE_SCORE / 2 &&
-                   !move_equal(best, sp->safe_move) &&
                    sp->excluded_count < (AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS)) {
-            uint64_t elapsed = limits->now_ms(limits->clock_context) - sp->budget.started;
-            uint64_t rem = elapsed < limits->time_limit_ms ? (limits->time_limit_ms - elapsed) : 0;
-            if (rem > 25u) {
-                int long_time = (limits->time_limit_ms >= 2500u);
-                int dense_pressure = (limits->time_limit_ms >= 900u && sp->position.board.move_count >= 24 && score < -250);
-                int def_depth = (long_time ? 16 : 14) + (dense_pressure ? 2 : 0);
-                uint64_t def_tcap = rem > 100u ? (rem / 6u) : (rem / 4u);
-                uint64_t def_ncap = result->vct_rejections < 4
-                    ? (long_time ? (dense_pressure ? 140000u : 80000u) : (dense_pressure ? 70000u : 40000u))
-                    : (long_time ? (dense_pressure ? 70000u : 40000u) : (dense_pressure ? 40000u : 24000u));
-                uint64_t def_tmax = result->vct_rejections < 4
-                    ? (long_time ? (dense_pressure ? 110u : 70u) : (dense_pressure ? 55u : 40u))
-                    : (long_time ? (dense_pressure ? 55u : 35u) : (dense_pressure ? 30u : 20u));
-                VcfResult def_proof;
-                memset(&def_proof, 0, sizeof(def_proof));
-                if (def_tcap > def_tmax) def_tcap = def_tmax;
-                if (def_tcap < 6u) def_tcap = 6u;
-                if (loses_to_vct_budgeted(sp, side, best, def_depth, def_ncap, def_tcap, &length, &def_proof)) {
-                    Move fallback;
-                    int has_verified_safe = (sp->safe_move.row >= 0 && !root_excluded(sp, sp->safe_move));
-                    record_vct_defense_hotspots(sp, &def_proof);
-                    sp->excluded[sp->excluded_count] = best;
-                    sp->refutation_length[sp->excluded_count++] = length;
-                    ++result->vct_rejections;
-                    fallback = has_verified_safe ? sp->safe_move : unrefuted_fallback(sp, side);
-                    if (result->vct_rejections == AI_MAX_VCT_REJECTIONS || fallback.row < 0) {
-                        /* 绝不 30ms 早退摆烂：保留最长抵抗着法，清空排除并用剩余时间继续满血深搜！ */
-                        int best_i = 0, k;
-                        for (k = 1; k < sp->excluded_count; ++k)
-                            if (sp->refutation_length[k] > sp->refutation_length[best_i]) best_i = k;
-                        result->move = has_verified_safe ? sp->safe_move : sp->excluded[best_i];
-                        sp->principal_move = result->move;
-                        sp->excluded_count = 0;
-                        sp->root_exhausted = 0;
-                        sp->safe_move = move_none();
-                        vct_defense_exhausted = 1;
-                        prev_score = position_evaluate(&sp->position, side);
-                        result->score = prev_score;
+            int same_as_safe = move_equal(best, sp->safe_move);
+            /* Unproved (VCF_UNKNOWN) safe_move gets 1 deeper recheck after +3 plies so 40k-capped
+             * shallow misses (e.g. 60k-node opponent kills) cannot hide behind a false safe stamp. */
+            int need_recheck = (same_as_safe && !sp->safe_move_proven && !sp->safe_move_rechecked &&
+                                depth >= sp->safe_move_checked_depth + 3);
+            if (!same_as_safe || need_recheck) {
+                uint64_t elapsed = limits->now_ms(limits->clock_context) - sp->budget.started;
+                uint64_t rem = elapsed < limits->time_limit_ms ? (limits->time_limit_ms - elapsed) : 0;
+                uint64_t min_rem = need_recheck ? 120u : 25u;
+                if (rem > min_rem) {
+                    int long_time = (limits->time_limit_ms >= 2500u);
+                    int enemy_active = (sp->position.use_nn && sp->position.board.move_count >= 20 &&
+                                        enemy_has_open_four_threat(&sp->position, stone_other(side)));
+                    int dense_pressure = (limits->time_limit_ms >= 900u && sp->position.board.move_count >= 20 &&
+                                          (score < -250 || enemy_active));
+                    int boosted = (dense_pressure || need_recheck);
+                    int def_depth = (long_time ? 16 : 14) + (boosted ? 2 : 0);
+                    uint64_t def_tcap = rem > 100u ? (rem / 6u) : (rem / 4u);
+                    uint64_t def_ncap = result->vct_rejections < 4
+                        ? (long_time ? (boosted ? 160000u : 80000u) : (boosted ? 90000u : 48000u))
+                        : (long_time ? (boosted ? 80000u : 40000u) : (boosted ? 48000u : 24000u));
+                    uint64_t def_tmax = result->vct_rejections < 4
+                        ? (long_time ? (boosted ? 115u : 70u) : (boosted ? 60u : 45u))
+                        : (long_time ? (boosted ? 60u : 35u) : (boosted ? 35u : 20u));
+                    VcfResult def_proof;
+                    VcfStatus def_status;
+                    memset(&def_proof, 0, sizeof(def_proof));
+                    if (def_tcap > def_tmax) def_tcap = def_tmax;
+                    if (def_tcap < 6u) def_tcap = 6u;
+                    def_status = loses_to_vct_budgeted(sp, side, best, def_depth, def_ncap, def_tcap, &length, &def_proof);
+                    if (def_status == VCF_WIN) {
+                        Move fallback;
+                        int has_verified_safe;
+                        if (same_as_safe) {
+                            sp->safe_move = move_none();
+                            sp->safe_move_proven = 0;
+                            sp->safe_move_rechecked = 0;
+                        }
+                        has_verified_safe = (sp->safe_move.row >= 0 && !root_excluded(sp, sp->safe_move));
+                        record_vct_defense_hotspots(sp, &def_proof);
+                        publish_root_excluded(sp, best, length);
+                        ++result->vct_rejections;
+                        fallback = has_verified_safe ? sp->safe_move : unrefuted_fallback(sp, side);
+                        if (result->vct_rejections == AI_MAX_VCT_REJECTIONS || fallback.row < 0) {
+                            /* 绝不 30ms 早退摆烂：保留最长抵抗着法，清空排除并用剩余时间继续满血深搜！ */
+                            int best_i = 0, k;
+                            for (k = 1; k < sp->excluded_count; ++k)
+                                if (sp->refutation_length[k] > sp->refutation_length[best_i]) best_i = k;
+                            result->move = has_verified_safe ? sp->safe_move : sp->excluded[best_i];
+                            sp->principal_move = result->move;
+                            sp->excluded_count = 0;
+                            shared_excluded.excluded_count = 0;
+                            sp->root_exhausted = 0;
+                            sp->safe_move = move_none();
+                            sp->safe_move_proven = 0;
+                            sp->safe_move_rechecked = 0;
+                            vct_defense_exhausted = 1;
+                            prev_score = position_evaluate(&sp->position, side);
+                            result->score = prev_score;
+                            continue;
+                        }
+                        /* 保留此前已通过防守 VCT 验毒的 safe_move 兜底，杜绝残余时间超时落出 0 层静默盲着！ */
+                        sp->principal_move = has_verified_safe ? sp->safe_move : move_none();
+                        result->move = fallback;
+                        result->score = position_evaluate(&sp->position, side);
+                        prev_score = result->score;
+                        /* 保留预热好的共享 TT，从第 5 层快速爬升，确保短残余时间内必产深搜替代着。 */
+                        depth = depth > 6 ? 5 : 0;
                         continue;
                     }
-                    /* 保留此前已通过防守 VCT 验毒的 safe_move 兜底，杜绝残余时间超时落出 0 层静默盲着！ */
-                    sp->principal_move = has_verified_safe ? sp->safe_move : move_none();
-                    result->move = fallback;
-                    result->score = position_evaluate(&sp->position, side);
-                    prev_score = result->score;
-                    /* 保留预热好的共享 TT，从第 5 层快速爬升，确保短残余时间内必产深搜替代着。 */
-                    depth = depth > 6 ? 5 : 0;
-                    continue;
+                    if (sp->budget.aborted) break;
+                    sp->safe_move = best;
+                    sp->safe_move_proven = (def_status == VCF_NOT_FOUND);
+                    sp->safe_move_checked_depth = depth;
+                    sp->safe_move_rechecked = need_recheck ? 1 : 0;
                 }
-                if (sp->budget.aborted) break;
-                sp->safe_move = best;
             }
         }
     }
@@ -1745,29 +1944,56 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
         for (w = 0; w < num_workers; ++w)
             if (thread_started[w]) pthread_join(thread_handles[w], NULL);
 #endif
-        for (w = 0; w < num_workers; ++w) {
-            result->nodes += workers[w].stats.nodes;
-            result->tt_hits += workers[w].stats.tt_hits;
-            result->tt_cutoffs += workers[w].stats.tt_cutoffs;
-            result->vct_nodes += workers[w].stats.vct_nodes;
-            if (workers[w].stats.seldepth > result->seldepth)
-                result->seldepth = workers[w].stats.seldepth;
-            if (workers[w].vct_win && result->score <= AI_MATE_SCORE / 2) {
-                result->move = workers[w].vct_proof.line[0];
-                result->score = AI_MATE_SCORE - workers[w].vct_proof.length;
-                result->pv_length = workers[w].vct_proof.length;
-                memcpy(result->pv, workers[w].vct_proof.line,
-                       (size_t)workers[w].vct_proof.length * sizeof(Move));
-                sp->budget.stop = AI_STOP_VCF;
-            } else if (workers[w].mate_win && result->score <= AI_MATE_SCORE / 2 &&
-                       !root_excluded(sp, workers[w].mate_move)) {
-                result->move = workers[w].mate_move;
-                result->score = workers[w].mate_score;
-                if (workers[w].mate_depth > result->completed_depth)
-                    result->completed_depth = workers[w].mate_depth;
-                sp->budget.stop = AI_STOP_TACTIC;
+        {
+            int best_w = -1;
+            int best_w_depth = result->completed_depth;
+            int best_w_score = result->score;
+            for (w = 0; w < num_workers; ++w) {
+                result->nodes += workers[w].stats.nodes;
+                result->tt_hits += workers[w].stats.tt_hits;
+                result->tt_cutoffs += workers[w].stats.tt_cutoffs;
+                result->vct_nodes += workers[w].stats.vct_nodes;
+                if (workers[w].stats.seldepth > result->seldepth)
+                    result->seldepth = workers[w].stats.seldepth;
+                if (workers[w].vct_win && result->score <= AI_MATE_SCORE / 2) {
+                    result->move = workers[w].vct_proof.line[0];
+                    result->score = AI_MATE_SCORE - workers[w].vct_proof.length;
+                    result->pv_length = workers[w].vct_proof.length;
+                    memcpy(result->pv, workers[w].vct_proof.line,
+                           (size_t)workers[w].vct_proof.length * sizeof(Move));
+                    sp->budget.stop = AI_STOP_VCF;
+                    best_w = -1;
+                } else if (workers[w].mate_win && result->score <= AI_MATE_SCORE / 2 &&
+                           !root_excluded(sp, workers[w].mate_move)) {
+                    result->move = workers[w].mate_move;
+                    result->score = workers[w].mate_score;
+                    if (workers[w].mate_depth > result->completed_depth)
+                        result->completed_depth = workers[w].mate_depth;
+                    sp->budget.stop = AI_STOP_TACTIC;
+                    best_w = -1;
+                } else if (result->score <= AI_MATE_SCORE / 2 && sp->budget.stop != AI_STOP_VCF &&
+                           sp->budget.stop != AI_STOP_TACTIC && workers[w].best_move.row >= 0 &&
+                           !root_excluded(sp, workers[w].best_move) &&
+                           workers[w].best_score > -AI_MATE_SCORE / 2 &&
+                           workers[w].best_score < AI_MATE_SCORE / 2) {
+                    int same_as_safe = (sp->safe_move.row >= 0 && move_equal(workers[w].best_move, sp->safe_move));
+                    int safer_gain = (workers[w].best_depth >= best_w_depth + 2) ||
+                                     (workers[w].best_depth > best_w_depth &&
+                                      (same_as_safe || workers[w].best_score >= best_w_score + 120));
+                    if (safer_gain && (!result->vct_rejections || same_as_safe)) {
+                        best_w = w;
+                        best_w_depth = workers[w].best_depth;
+                        best_w_score = workers[w].best_score;
+                    }
+                }
             }
-            free(workers[w].sp);
+            if (best_w >= 0 && result->score <= AI_MATE_SCORE / 2 &&
+                sp->budget.stop != AI_STOP_VCF && sp->budget.stop != AI_STOP_TACTIC) {
+                result->move = workers[best_w].best_move;
+                result->score = workers[best_w].best_score;
+                result->completed_depth = workers[best_w].best_depth;
+            }
+            for (w = 0; w < num_workers; ++w) free(workers[w].sp);
         }
     }
 done:

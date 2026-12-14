@@ -1,16 +1,16 @@
-# C11 高性能五子棋引擎（Stage 20 / `Mix192-P4-SP64`）
+# C11 高性能五子棋引擎（Stage 22 / `Mix192-P6-Pol4`）
 
 纯 **C11** 实现的 15×15 连珠禁手 / 无禁手五子棋引擎，无第三方运行时库依赖，支持 **AVX2（通用兼容）**、**256 位 AVX-VNNI（Intel 12~14 代 / Core Ultra）** 与 **AVX-512 VNNI（Zen 4/5、Intel 10 代+ 台式机）** 三轨 SIMD 硬件加速，并支持 **LTO + 两阶段 PGO** 反馈优化编译。
 
-### 核心特性一览（Stage 20 已实测通过）
-- **自研 `Mix192-P4-SP64` 量化 NNUE 神经网络**（[nn.c](src/ai/nn.c)、[model.py](training/model.py)）：192 维 9 格线型增量特征 + 双尺度 4-Phase 估值头（`384→128→64→1`）+ 64 通道 5×5 对称环空间卷积策略头；基于 **521.9 万条**严格 D4 互斥高质量对局（含 48.2 万条 Rapfi Multi-PV 5 软标签与本方中后盘错题靶向样本，全程 FP32 安全 Hybrid Soft-Policy KL Loss + P2/P3 加权 + `12+4` 余弦退火 / Dropout / EMA / QAT，`mix192-p4-stage20.npz`）训练，C 端与 Python 参考实现 **300/300 局面 bit-exact 一致**（250ms 1t 同搜索代码纯权重 SPRT 200 局 **`+31.4 Elo`，NPS 零掉速**）。
-- **零精度损失极速推理底座**：`int16` 寄存器合并增量更新 + 激活态 `uint8_t cell_h` 缓存 + AVX-512 VNNI / 256 位 AVX-VNNI `vpdpbusd` 单指令 64 路空间卷积 + Value MLP 4 路寄存器展开 + **Lazy NN Update（延迟增量更新）**，三轨两阶段 PGO 均通过 22/22 `ctest`（500ms 4t `renju-26` 基准：**1,444k NPS** AVX-512 VNNI [vs 非 PGO +9.5%] / **1,359k NPS** AVX-VNNI / **1,250k NPS** AVX2）。
-- **现代多核搜索 + 持久化 DF-PN 算杀**：Lazy SMP 多线程共享 C11 原子持久化置换表（最高 1024 MiB）+ 3 号线程并行 14.6MB 持久化表 DF-PN 深杀（1s/3s 分档预算，防无效进攻抢算力）+ 主线程 `safe_move` 兜底防守 VCT 验毒与 4 阵眼回灌 + PV `ply<=28` 补搜与 `-12000` 钳位隔离 + ProbCut / Singular Extension / 威胁分级 LMR / PV 叶子零 NN 极速 VCF。
-- **可扩展外挂 D4 对称开局库**：移除旧低质静态内置库，统一采用外挂 `GBK1` 二进制不对称多分支开局库（`--book data/books/renju-asym-p20-wide.gbook`，当前 150,409 条 / 2.29 MB / 含 26,188 个 `PROVEN_WIN`，支持最高 2,000 万条 `O(log N)` 查表扩容；未传 `--book` 时为纯粹零库引擎）。
-- **满血弈心 2017（4 线程 + 512MB Hash + 开局库）实测战绩**（Stage 20，`--jobs 2`，0 超时，0 `protocol_error`）：
-  - **50 局 3s 正式步时脱库压测（`course-balanced-v08`，3000ms 4t / 256MB TT，无外挂库）**：**31 胜 19 负（62.0%，95% CI `[52.0%, 72.0%]` 首次站上 50% 下界，等效 +85 Elo，`WW=7 / WL=17 / LL=1`）**，执黑 **16/25（64.0%）**、执白 **15/25（60.0%）**，较 Stage 19（`28-22 / 56.0%`）净涨 **+6.0%（+3 局）**，VCT 节点再降 `-23.2%`。
-  - **52 局连珠 26 定式（`renju-26` + 15 万宽版库，1000ms 4t）**：**39 胜 13 负（75.0%，95% CI `[61.5%, 86.5%]`，等效 +191 Elo，`WW=15 / WL=9 / LL=2`）**，执黑 **21/26（80.8%）**、执白 **18/26（69.2%）**，刷新历史最高纪录。
-  - **100 局未见过脱库均衡开局（`course-balanced-v08`，1000ms 4t，无外挂库）**：**63 胜 37 负（63.0%，95% CI `[54.0%, 72.0%]`，等效 +92 Elo，`WW=19 / WL=25 / LL=6`）**，执黑 33/50（66.0%）、执白 30/50（60.0%），与 Stage 19 基线（`64-36 / 64.0%`）稳健持平。
+### 核心特性一览（Stage 22 已实测通过）
+- **自研 `Mix192-P6-Pol4` 量化 NNUE 神经网络**（[nn.c](src/ai/nn.c)、[model.py](training/model.py)）：192 维 9 格线型增量特征 + 双尺度 **6-Phase 估值头**（`384→128→64→1`）+ **4-Phase** 64 通道 5×5 对称环空间卷积策略头（O(1) 阶段查表，零额外推理指令）；基于 **779.1 万条**严格 D4 互斥高质量对局（含 **155.3 万条** Rapfi Multi-PV 5 软标签与 36k 精标 P1/P2 中后盘靶向样本，`mix192-p6-pol4-stage22.npz`）训练，C 端与 Python 参考实现 **300/300 局面 bit-exact 一致**。
+- **零精度损失极速推理与底层优化底座**：`int16` 寄存器合并增量更新 + `uint8_t cell_h` 激活缓存 + AVX-512 VNNI / 256 位 AVX-VNNI `vpdpbusd` 64 路空间卷积 + Value MLP 4 路寄存器展开 + **Lazy NN Update** + `NN_FLAG_WIN` 位 O(1) 一步胜预筛（`fast_win_checks -98.0%`）+ 256 步时钟节流，三轨两阶段 PGO 均零警告通过 22/22 `ctest`（500ms 4t `renju-26` 基准：**1,826.2k NPS** AVX-512 VNNI / **1,665.1k NPS** AVX-VNNI / **1,500.7k NPS** AVX2；Ryzen 7 9700X `1t→8t` 扩展达 **7.44× / 2.82M NPS**）。
+- **现代多核搜索 + 64B 4-slot 原子 TT + 攻防 DF-PN 协同**：C11 64 字节对齐 **4-slot** 持久化共享置换表（最高 1024 MiB）+ Lazy SMP 主-从线程验毒排除列表实时同步与安全门控 Best-Thread 选着 + `safe_move_proven` 分级防守 VCT 验毒与活三威胁感知候选收缩 + 3 号线程并行 14.6MB 持久化表 DF-PN 深杀 + ProbCut / Singular Extension / 威胁分级 LMR / PV 叶子零 NN 极速 VCF。
+- **亚微秒大容量外挂 D4 对称开局库**：统一采用外挂 `GBK1` 二进制不对称多分支开局库（16-bit 前缀桶索引 + 静态表 + 流式加载，支持最高 2,000 万条亚微秒查表）；正式推荐库 `--book data/books/renju-asym-s21-m1-500k-final.gbook`（**509,508 条** / 8.15 MB / `max_ply=24`，26 定式执白主线 0 必杀坑，未传 `--book` 即纯零库引擎）。
+- **满血弈心 2017（4 线程 + 512MB Hash + `base.dat`）实测战绩**（Stage 22，`--jobs 2`，全 202 局 0 超时 / 0 `protocol_error`）：
+  - **100 局 1s 纯脱库均衡开局（`course-balanced-v08`，1000ms 4t，无外挂库）**：**72 胜 28 负（72.0%，95% CI `[64.0%, 80.0%]`，等效 +164 Elo，`WW=24 / WL=24 / LL=2`）**——**执黑 36/50（72.0%）、执白 36/50（72.0%）**，均深 13.30 / `sel 35.37` / **1,777.9k NPS**；
+  - **50 局 3s 正式步时纯脱库压测（`course-balanced-v08`，3000ms 4t / 256MB TT，无外挂库）**：**31 胜 19 负（62.0%，95% CI `[50.0%, 74.0%]`，等效 +85 Elo，`WW=8 / WL=15 / LL=2`）**——执黑 15/25（60.0%）、执白 **16/25（64.0%）**，均深 15.07 / `sel 39.20` / **1,681.0k NPS**（150 局纯脱库合计 **103-47 / 68.7%**）；
+  - **52 局连珠 26 定式（`renju-26` + 509k 正式外挂库，1000ms 4t）**：**42 胜 10 负（80.8%，95% CI `[71.2%, 90.4%]`，等效 +249 Elo，`WW=16 / WL=10 / LL=0` 全程零双杀）**——执黑 **25/26（96.2%）**、执白 **17/26（65.4%）**，**1,968.9k NPS**。
 
 详细演进路线与历代消融数据见 [项目规划](docs/PROJECT_PLAN.md)，历史基线与规则契约见 [课程参考说明](docs/COURSE_REFERENCE.md)、[评测工具说明](docs/EVALUATION.md) 与 [弈心对战报告](docs/YIXIN_EVALUATION.md)。
 
@@ -53,8 +53,8 @@ cmake -S . -B build-avx512-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DGOMOKU_ENABLE_AVX512=ON -DGOMOKU_ENABLE_LTO=ON -DGOMOKU_PGO=USE
 cmake --build build-avx512-pgo --config Release
 
-# 带 15 万条外挂开局库启动课程对战（默认 4 线程、NN 评估、现代搜索）
-.\build-avx512-pgo\gomoku.exe --mode course --book data/books/renju-asym-p20-wide.gbook --tt-mb 256
+# 带 50.9 万条正式外挂开局库启动课程对战（默认 4 线程、NN 评估、现代搜索）
+.\build-avx512-pgo\gomoku.exe --mode course --book data/books/renju-asym-s21-m1-500k-final.gbook --tt-mb 256
 ```
 
 > 可选开发辅助：本地如已安装 Python 3，也可用 `tools/build_pgo.py` 自动串联上述三步（该脚本仅封装 `cmake` 与原生 `gomoku.exe` 调用，不是编译或运行依赖，且仅使用公开连珠 26 定式采样）：
@@ -107,12 +107,12 @@ src/core/game.c        轮次、合法落子、结果、历史和悔棋
 src/rules/line_rules.c 具体胜负规则
 src/rules/course_rules.c 历史课程禁手、开局与胜负规则
 src/ai/evaluate.c     传统棋型评分与候选点排序
-src/ai/nn.c           192 维双尺度 4-Phase Mix7 量化 NNUE 推理（AVX-512 VNNI / AVX2 / 标量）
+src/ai/nn.c           192 维双尺度 6-Phase Value / 4-Phase Policy Mix7 量化 NNUE 推理（AVX-512 VNNI / AVX-VNNI / AVX2 / 标量）
 src/ai/nn_weights.c   编译内置量化权重（training/export.py 自动生成）
-src/ai/external_book.c 外挂 GBK1 二进制不对称开局库加载与 O(log N) 查表（最高支持 2,000 万条）
-src/ai/search.c       Lazy SMP 多核 Alpha–Beta、PVS/LMR/ProbCut/SE、攻防 DF-PN 协同
-src/ai/position.c     增量哈希、邻域、一步胜点缓存与 Lazy NN Update 延迟增量同步
-src/ai/transposition.c C11 原子共享持久化置换表（支持最高 1024 MiB 与软件预取）
+src/ai/external_book.c 外挂 GBK1 二进制不对称开局库加载与 16-bit 前缀桶亚微秒查表（最高支持 2,000 万条）
+src/ai/search.c       Lazy SMP 多核 Alpha–Beta、PVS/LMR/ProbCut/SE、毒着同步/活三收缩与攻防 DF-PN 协同
+src/ai/position.c     增量哈希、邻域、`NN_FLAG_WIN` 一步胜点预筛与 Lazy NN Update 延迟增量同步
+src/ai/transposition.c C11 64B 对齐 4-slot 原子共享持久化置换表（支持最高 1024 MiB 与软件预取）
 src/ai/vcf.c          连续冲四搜索（含内部叶节点零 NN 极速 VCF）
 src/ai/vct.c          19-bit 持久化表 DF-PN 连续威胁算杀（精确相交防守域裁剪）
 src/adapters/         调试终端、课程终端和示例文本协议
@@ -122,7 +122,7 @@ training/             PyTorch GPU 训练（Dropout/EMA/QAT）、不对称建库�
 tests/                22 组 C 核心测试与 Python 端到端 / 300 局面 bit-exact 一致性测试
 tools/                多进程对战（arena）、8 并发五项式 SPRT（sprt.py）、PGO 构建（build_pgo.py）
 data/openings/        开发开局、连珠 26 定式与均衡评测开局集
-data/books/           外挂不对称开局库（如 renju-asym-p20-wide.gbook）
+data/books/           外挂不对称开局库（正式推荐 renju-asym-s21-m1-500k-final.gbook，509,508 条）
 baselines/v0.1/       原版源码快照、程序及校验值
 baselines/v0.4/       已完成 200 局评测的非学习基线快照
 baselines/v0.5/       历史课程规则与终端版本快照

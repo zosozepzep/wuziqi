@@ -201,6 +201,8 @@ def main():
     parser.add_argument("--value-weight", type=float, default=1.0,
                         help="loss multiplier for value_loss relative to policy_loss")
     parser.add_argument("--hidden", type=int, default=256)
+    parser.add_argument("--val-phases", type=int, default=6, choices=(4, 6))
+    parser.add_argument("--pol-phases", type=int, default=4, choices=(1, 4))
     parser.add_argument("--dropout", type=float, default=0.0, help="value MLP dropout during FP training")
     parser.add_argument("--ema-decay", type=float, default=0.0, help="EMA weight decay (0 disables EMA)")
     parser.add_argument("--qat-lr-scale", type=float, default=0.12, help="QAT initial lr multiplier relative to --lr")
@@ -226,7 +228,8 @@ def main():
         everything = everything[:args.limit]
     train = everything[data["split"][everything] == 0]
     held = everything[data["split"][everything] == 1]
-    model = LineNet(hidden=args.hidden, dropout=args.dropout).to(args.device)
+    model = LineNet(hidden=args.hidden, dropout=args.dropout,
+                    val_phases=args.val_phases, pol_phases=args.pol_phases).to(args.device)
     ema = EmaWeights(model, args.ema_decay) if args.ema_decay > 0.0 else None
     d4_tables = _build_d4_tables(int(data["board"].shape[-1]), args.device) if args.d4_aug else None
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)

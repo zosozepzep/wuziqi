@@ -15,11 +15,14 @@ uint64_t platform_now_ms(void *context)
 {
     (void)context;
 #if defined(_WIN32)
-    LARGE_INTEGER counter, frequency;
+    static LARGE_INTEGER cached_freq;
+    LARGE_INTEGER counter;
+    uint64_t freq;
+    if (!cached_freq.QuadPart) QueryPerformanceFrequency(&cached_freq);
     QueryPerformanceCounter(&counter);
-    QueryPerformanceFrequency(&frequency);
-    return (uint64_t)(counter.QuadPart / frequency.QuadPart) * 1000 +
-           (uint64_t)(counter.QuadPart % frequency.QuadPart) * 1000 / (uint64_t)frequency.QuadPart;
+    freq = (uint64_t)cached_freq.QuadPart;
+    return (uint64_t)(counter.QuadPart / cached_freq.QuadPart) * 1000 +
+           ((uint64_t)counter.QuadPart % freq) * 1000 / freq;
 #else
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;

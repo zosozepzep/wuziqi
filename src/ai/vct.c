@@ -192,14 +192,16 @@ static int open_four_defenses(SearchPosition *position, Stone attacker,
     unsigned atk_four_bit = attacker == STONE_BLACK ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
     if (rep_move) *rep_move = move_none();
     for (row = 0; row < size; ++row) {
+        const unsigned short *nb_row = position->incremental ? (position->neighbors + row * GOMOKU_MAX_SIZE) : NULL;
         for (col = 0; col < size; ++col) {
             Move move = {row, col};
             PositionUndo undo;
             int made;
             if (position->board.cells[row][col] != STONE_EMPTY) continue;
+            if (nb_row && !nb_row[col]) continue;
             if (use_nn) {
                 if (!(nn_cell_flags(&position->nn, move) & atk_four_bit)) continue;
-            } else {
+            } else if (!nb_row) {
                 if (!position_nearby(position, move)) continue;
             }
             if (!cell_has_two_four_points(position, move, attacker)) continue;
@@ -420,18 +422,21 @@ static void dfpn_and(Dfpn *search, Stone defender, int depth, int ply,
         {
             int use_nn = position->use_nn;
             unsigned def_four_bit = defender == STONE_BLACK ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
-            for (row = 0; row < size; ++row)
+            for (row = 0; row < size; ++row) {
+                const unsigned short *nb_row = position->incremental ? (position->neighbors + row * GOMOKU_MAX_SIZE) : NULL;
                 for (col = 0; col < size; ++col) {
                     Move move = {row, col};
                     if (position->board.cells[row][col] != STONE_EMPTY) continue;
+                    if (nb_row && !nb_row[col]) continue;
                     if (use_nn) {
                         if (!(nn_cell_flags(&position->nn, move) & def_four_bit)) continue;
                     } else {
-                        if (!position_nearby(position, move)) continue;
+                        if (!nb_row && !position_nearby(position, move)) continue;
                         if (!cell_is_four(position, move, defender)) continue;
                     }
                     add_answer(position, move, listed, answers, &answer_count);
                 }
+            }
         }
     }
     for (i = 0; i < answer_count; ++i) {
@@ -593,17 +598,19 @@ static void dfpn_or(Dfpn *search, Stone attacker, int depth, int ply,
         unsigned atk_four_bit = attacker == STONE_BLACK ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
         unsigned atk_three_bit = attacker == STONE_BLACK ? NN_FLAG_BLACK_OPEN_THREE : NN_FLAG_WHITE_OPEN_THREE;
         unsigned atk_mask = depth >= 2 ? (atk_four_bit | atk_three_bit) : atk_four_bit;
-        for (row = 0; row < size; ++row)
+        for (row = 0; row < size; ++row) {
+            const unsigned short *nb_row = position->incremental ? (position->neighbors + row * GOMOKU_MAX_SIZE) : NULL;
             for (col = 0; col < size; ++col) {
                 Move move = {row, col};
                 int four;
                 if (position->board.cells[row][col] != STONE_EMPTY) continue;
+                if (nb_row && !nb_row[col]) continue;
                 if (use_nn) {
                     unsigned fl = nn_cell_flags(&position->nn, move);
                     if (!(fl & atk_mask)) continue;
                     four = (fl & atk_four_bit) != 0;
                 } else {
-                    if (!position_nearby(position, move)) continue;
+                    if (!nb_row && !position_nearby(position, move)) continue;
                     four = cell_is_four(position, move, attacker);
                     if (!four && (depth < 2 || !cell_is_open_three(position, move, attacker))) continue;
                 }
@@ -617,6 +624,7 @@ static void dfpn_or(Dfpn *search, Stone attacker, int depth, int ply,
                 children[child_count].is_four = (unsigned char)four;
                 ++child_count;
             }
+        }
     }
     if (!child_count) {
         *out_pn = DFPN_INF; *out_dn = 0; *out_win_moves = 255;

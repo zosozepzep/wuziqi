@@ -430,5 +430,32 @@ v0.5.3 已于 2026-12-06 冻结：窗口式走法排序、成四着法免截断�
   - 历经 `291k` → `500k xwide`（`40-12 / 76.9%`，执黑跃升至 `25/26`，但发现 26 主线存 10 条 `-30000` 执白深坑）→ `500k-wfix`（拔除 10/10 旧坑，`40-12 / LL=0`，定位到盲改已赢第 4 手抵消增益）→ **`500k-final`（零冲突锁定 50 个已赢对局共 `284` 键 + 联合三轮 37 盘败局非锁分叉 `600k/450k/180k` 深修 + 浅层速杀守卫拔除 3 坑）**，产出正式推荐外挂库 **`data/books/renju-asym-s21-m1-500k-final.gbook`（`509,508` 条，8.15 MB，`max_ply=24`，`eval_leaks=0`，26 定式执白主线 `<= -20000` 必杀坑彻底清零：`10 → 1 → 0`）**；
   - **52 局 `renju-26` + 509k 正式库 1s 满血弈心最终验收**（`yixin-max-renju26-stage21-m1-500k-final`，1s 4t）：**`42-10（80.8%，95% CI [71.2%, 90.4%]，+249 Elo，WW=16 / WL=10 / LL=0，0 超时 / 0 协议错）`**，执黑 **`25/26（96.2%）`**、执白 **`17/26（65.4%）`**，0 盘 25 手内速败，中位耗时 **`2.84 ms`**，搜索均深 `11.35` / **`1,562.9k NPS`**，圆满达成 12.7 节路线 B `80%+ / ≥42 胜 / 0 双败` 全部预定目标。
 
+### 12.9 Stage 22 落地：脱库纯棋力全面跃升（底层提速/4-slot TT/SMP + 防守 VCT/活三收缩 + `Mix192-P6-Pol4` 蒸馏）（2026-12-14）
+
+- **Stage 21 脱库败局定量归因（57 盘败局 / 1,871 个独立局面 `Rapfi@20k` 逐手体检 + 307 非必杀局面静态 NN 校准）**：
+  - 精准锁定四大纯棋力瓶颈：① P1/P2 中后盘静态估值虚高（P2 `NN_BIAS=+22.7%`、`NN_MAE=0.246`）且策略头全盘共用 1 套权重导致 P2 `POL_T16=88.1%`；② 防守 VCT `dense_pressure` 仅限 `score < -250` 导致正分乐观时预算仅 40k，且 `VCF_UNKNOWN` 被永久记作 `safe_move` 放毒（典型案例如 `0042-b` p44）；③ SMP 主线程排除毒着未同步给 Worker、Worker 更深层未参与选着，且 TT 仅 2-slot 32B 未填满 64B 缓存行；④ `budget_check` 逐节点系统调用时钟、`position_make` 逐节点 `27.8` 次 `fast_win_checks`、`neighbors_wide` 全树冗余维护。
+- **阶段 22.1：底层提速 + 64B 4-slot 原子 TT + SMP 毒着同步与安全 Best-Thread**：
+  - `src/platform/clock.c` 静态缓存 `QueryPerformanceFrequency`；`src/ai/nn.{h,c}` 利用 `pattern_flags` 空闲 bit 6/7 新增 `NN_FLAG_BLACK_WIN / NN_FLAG_WHITE_WIN`；`src/ai/position.{h,c}` 新增 `update_wins_after_place` 将 `fast_win_checks` 削减 **98.0%**（`10.56M → 0.21M`），同时加速 `position_make / position_make_vct` 并移除非根 `neighbors_wide` 逐节点更新；
+  - `src/ai/transposition.{h,c}` 升级为纯 C11 64 字节对齐 **4-slot `TTBucket`**（`depth - 8 * age_dist` 替换策略，同步更新 `tests/test_search_advanced.c`）；`src/ai/search{,_internal}.{h,c}` 落地 256 步时钟节流（兼容自定义测试时钟与 `<10ms` 单测）、`SmpSharedExcluded` 主-从线程毒着实时同步与安全门控 Best-Thread 选着；
+  - **实测验收**：4t 500ms PGO NPS `1,653.2k → 1,988.5k (+20.3%)`；200 局纯平衡 `v07+v08` 250ms 1t 五项式 SPRT vs Stage 21 录得 **`111-89（55.5%，+38.4 ± 40.4 Elo，WW=23 / WL=65 / LL=12，LLR=+1.536，0 err）`**，单核 NPS `449.0k → 526.8k (+17.3%)`；100 局 `v08` 250ms 4t SMP 专项验证 **`53-47（53.0%，+20.9 Elo，均深 10.87 → 11.21 / +0.34 层，4t NPS +13.7%）`**。
+- **阶段 22.2：防守 VCT 漏洞修复（22.2A）+ 活三威胁感知候选收缩（22.2B）**：
+  - **22.2A**（`src/ai/search.c`、`src/ai/vct.c`）：`loses_to_vct_budgeted` 返回精确 `VcfStatus`，区分 `VCF_NOT_FOUND`（`safe_move_proven=1` 永免检）与 `VCF_UNKNOWN`（`+3` 层后允许至多 1 次 `2×` 预算复检）；解除 `dense_pressure` 仅限 `score < -250` 盲区（`move_count >= 20` 且对手有活跃活四威胁即启用满额防守预算：`1s 90k/60ms`、`3s 160k/115ms`）；`vct.c` 加入 5×5 `neighbors` 预过滤。实测成功拦截 `0042-b@1s` p44 `-30000` 毒着；200 局 250ms 1t SPRT vs 22.1 录得 **`102-98（51.0%，+6.9 Elo，NPS +2.7%）`**；
+  - **22.2B**（`src/ai/search.c`）：新增 `try_generate_open_four_defense_moves`，当对手存在合法活四/双四威胁时，将候选精准收缩为交集防守域 + 己方合法反冲四（对黑棋威胁仅限非 PV 以防漏算罕见反抓禁），跳过 ~40 格无关 `nn_policy` 并保留 `truncated=1` PV 展开护栏。4t 500ms PGO 均深 `15.03 → 15.45 (+0.42 层)`，NPS 突破 **`2,007.8k`**；200 局 250ms 1t SPRT vs 22.2A 录得 **`108-92（54.0%，+27.9 ± 37.4 Elo，WW=19 / WL=70 / LL=11，LLR=+1.045，0 err）`**，单核 250ms 均深首次站上 **`10.01`**。
+- **阶段 22.3：零掉速架构升级 `Mix192-P6-Pol4` + P1/P2 靶向 36k MPV5 蒸馏（779.1 万总语料）**：
+  - 升级 `training/{intref,model,export,train,build_asym_book,repair_book}.py` 与 `src/ai/nn.c`：向后兼容 4/6 Value Phase 与 1/4 Policy Phase（每次推理仅做 O(1) 分段查表，**0 额外算术指令**）；新增 `training/run_stage22_pure_strength.py`，复用 64,179 个未使用 0 泄露种子经 Stage 22.2B 自博弈 + 40% 交叉 Rapfi 4k 采集 35,013 个 12~44 手高对抗起点，由 16 进程 `Rapfi@36k` Multi-PV 5 精标并全尾步打包为 `training/data/stage22_mpv_p1p2.npz`（`721,466` 条，含 `167,241` 条 MPV5，`AUDIT-A` 与 `AUDIT-B` 均 `eval_leaks=0 / prior_dups=0`）；合并 Stage 21 `v3` 核心库（严格保留 `gen0.npz`）总计 **`7,790,752` 条**（严格 MPV5 `1,553,332` 条 / `19.9%`）；
+  - **两版严格对照消融与晋级**：
+    - 淘汰候选 `v2`（`training/weights/mix192-p4-pol4-stage22.npz`，`P4-Pol4, rw=0.48`，保留为消融存档）：同 22.2B 底座 200 局纯权重 SPRT 仅 `91-109 (-31.4 Elo)`；
+    - **正式晋级版 `v1`（`training/weights/mix192-p6-pol4-stage22.npz`，`Mix192-P6-Pol4, rw=0.35`，`Best-FP=Epoch 7 → Best-QAT=Epoch 14`）**：6-Phase 将 49+ 手后盘白胜尾步隔离在 Phase 4/5 避免污染中盘估值，统一口径 4 组独立验证集全面优于 Stage 21 `v3` 与 `v2`；307 局实战非必杀局面（vs `Rapfi@20k`）全局 `NN_MAE` `0.1850 → 0.1731`（**P2 决胜区 `0.2223 → 0.1776, -20.1%`**），全局 `POL_T1` `38.8% → 42.0%`（执白 `+4.4%`，P1 `POL_T16=97.8%`）；同 22.2B 底座 200 局纯权重 SPRT vs Stage 21 `v3` 录得 **`102-98（51.0%，+6.9 Elo，WW=19 / WL=64 / LL=17，黑 53/100，0 err）`**。已导出至 `src/ai/nn_weights.{h,c}` 并更新 `CMakeLists.txt`。
+- **阶段 22.4：全三轨 PGO、多核扩展与满血弈心 2017 全项实战验收（全 202 局 0 超时 / 0 `protocol_error`）**：
+  - **三轨两阶段 PGO 全部零警告编译并通过 22/22 `ctest` + 300/300 bit-exact `nn_parity`**：
+    - `build-avx512-pgo`：**`1,826.2k NPS`**（vs Stage 21 `1,745.3k` / 同基准 `1,685.6k`，`+8.3%`）；
+    - `build-avxvnni-pgo`：**`1,665.1k NPS`**（`d=14.78`，较 Stage 21 `1,486.0k` **`+12.1%`**）；
+    - `build-avx2-pgo`：**`1,500.7k NPS`**（`d=15.29`，较 Stage 21 `1,370.0k` **`+9.5%`**）。
+  - **Ryzen 7 9700X `1t~8t` 多核扩展曲线（1s 256MB TT）**：`1t=379.8k (d=13)` → `2t=787.0k (2.07×, d=14)` → `4t=1,492.8k (3.93×, d=14)` → `6t=2,343.2k (6.17×, d=14)` → `8t=2,824.5k (7.44×, d=14)`；
+  - **100 局 1s 4t 纯脱库 `course-balanced-v08`**（`yixin-max-balanced-v08-stage22-1s`）：**`72-28（72.0%，95% CI [64.0%, 80.0%]，+164 Elo，WW=24 / WL=24 / LL=2，normal=75 / resign=25）`**——较 Stage 21（`63-37 / 63.0%`）暴涨 **`+9.0% / +72 Elo`**，大幅超额突破 66%~68% 目标；**执黑 `36/50 (72.0%)`、执白 `36/50 (72.0%)`**（执白暴涨 `+16.0%`），均深 `13.30` / `sel 35.37` / **`1,777.9k NPS (+10.9%)`**，`max=993.5ms`；
+  - **50 局 3s 4t 纯脱库 `course-balanced-v08`**（`yixin-max-balanced-v08-stage22-3s`）：**`31-19（62.0%，95% CI [50.0%, 74.0%]，+85 Elo，WW=8 / WL=15 / LL=2，normal=35 / resign=15）`**——较 Stage 21（`30-20 / 60.0%`）稳升 `+2.0%`，执黑 `15/25 (60.0%)`、执白 `16/25 (64.0%)`，均深 `15.07` / `sel 39.20 (+1.28 层)` / **`1,681.0k NPS (+6.2%)`**，`max=2995.3ms`；**150 局纯脱库合并总计 `103-47 (68.7%, +136 Elo)`**（较 Stage 21 `93-57 / 62.0%` 净涨 `+6.7% / +10 局 / +51 Elo`）；
+  - **52 局 `renju-26` + 509k 外挂库 1s 4t 回归**（`yixin-max-renju26-stage22-500k`）：**`42-10（80.8%，95% CI [71.2%, 90.4%]，+249 Elo，WW=16 / WL=10 / LL=0，normal=40 / resign=12）`**，执黑 **`25/26 (96.2%)`**、执白 **`17/26 (65.4%)`**，均深 `11.94 (+0.59 层)` / `sel 33.60` / **`1,968.9k NPS (+26.0%)`**，`max=993.2ms`。
+
+
 
 

@@ -20,7 +20,6 @@ typedef struct {
     int window_ordering; /* Set by the caller after position_init; 0 = contiguous-run ordering. */
     uint64_t hash;
     unsigned short neighbors[GOMOKU_MAX_CELLS];
-    unsigned short neighbors_wide[GOMOKU_MAX_CELLS]; /* square3_line4 (3-cell box + 4-cell lines). */
     unsigned char wins[2][GOMOKU_MAX_CELLS];
     int win_count[2];
     int lines[4][2 * GOMOKU_MAX_SIZE - 1];

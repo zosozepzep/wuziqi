@@ -117,7 +117,11 @@ static unsigned char compute_canon_flags(int canon)
     for (i = 0; i < NN_SPAN; ++i) cells[i] = (unsigned char)digit(canon, i);
     for (side = STONE_BLACK; side <= STONE_WHITE; ++side) {
         int shift = (side == STONE_BLACK) ? 0 : 3;
-        int pts, open_three = 0;
+        int pts, open_three = 0, run_left = 0, run_right = 0;
+        for (i = NN_HALF - 1; i >= 0 && cells[i] == side; --i) ++run_left;
+        for (i = NN_HALF + 1; i < NN_SPAN && cells[i] == side; ++i) ++run_right;
+        if (run_left + run_right >= 4)
+            flags |= (unsigned char)(side == STONE_BLACK ? NN_FLAG_BLACK_WIN : NN_FLAG_WHITE_WIN);
         cells[NN_HALF] = (unsigned char)side;
         pts = span_completion_points(cells, side);
         if (pts >= 1) flags |= (unsigned char)(1u << shift);
@@ -554,6 +558,17 @@ void nn_update_raw(NnState *state, const Board *board, Move move)
     state->move_count = board->move_count;
 }
 
+#if NN_VAL_PHASES == 6
+static int value_phase(int move_count)
+{
+    if (move_count <= 12) return 0;
+    if (move_count <= 22) return 1;
+    if (move_count <= 34) return 2;
+    if (move_count <= 48) return 3;
+    if (move_count <= 68) return 4;
+    return 5;
+}
+#else
 static int value_phase(int move_count)
 {
     if (move_count <= 16) return 0;
@@ -561,6 +576,17 @@ static int value_phase(int move_count)
     if (move_count <= 56) return 2;
     return 3;
 }
+#endif
+
+#if defined(NN_POL_PHASES) && NN_POL_PHASES == 4
+static int policy_phase(int move_count)
+{
+    if (move_count <= 16) return 0;
+    if (move_count <= 32) return 1;
+    if (move_count <= 56) return 2;
+    return 3;
+}
+#endif
 
 int nn_output(const NnState *state, Stone side)
 {
@@ -812,6 +838,18 @@ int nn_policy(const NnState *state, Move move, Stone side)
     const int32_t *raw = state->raw[idx];
     const int16_t *table = nn_P[s];
     const uint8_t * restrict ch = state->cell_h[idx];
+#if defined(NN_POL_PHASES) && NN_POL_PHASES == 4
+    int pp = policy_phase(state->move_count);
+    const int8_t * restrict wp = nn_WP[s][pp];
+    const int8_t * restrict wo = nn_WO[s][pp];
+    const int8_t * restrict wd = nn_WD[s][pp];
+    const int8_t * restrict wk = nn_WK[s][pp];
+#else
+    const int8_t * restrict wp = nn_WP[s];
+    const int8_t * restrict wo = nn_WO[s];
+    const int8_t * restrict wd = nn_WD[s];
+    const int8_t * restrict wk = nn_WK[s];
+#endif
     int32_t lin = (int32_t)table[pattern_id[raw[0]]] + (int32_t)table[pattern_id[raw[1]]] +
                   (int32_t)table[pattern_id[raw[2]]] + (int32_t)table[pattern_id[raw[3]]];
     int32_t nl = 0;
@@ -821,20 +859,20 @@ int nn_policy(const NnState *state, Move move, Stone side)
         int k;
         for (k = 0; k < NN_DIM; k += 64) {
             __m512i h64 = _mm512_loadu_si512((const void *)(ch + k));
-            __m512i w64 = _mm512_loadu_si512((const void *)(nn_WP[s] + k));
+            __m512i w64 = _mm512_loadu_si512((const void *)(wp + k));
             acc = _mm512_dpbusd_epi32(acc, h64, w64);
         }
 #if NN_SPATIAL_DIM == 64
-        acc = ring_acc_avx512(acc, state, move, orth_off, 4, nn_WO[s]);
-        acc = ring_acc_avx512(acc, state, move, diag_off, 4, nn_WD[s]);
-        acc = ring_acc_avx512(acc, state, move, knight_off, 8, nn_WK[s]);
+        acc = ring_acc_avx512(acc, state, move, orth_off, 4, wo);
+        acc = ring_acc_avx512(acc, state, move, diag_off, 4, wd);
+        acc = ring_acc_avx512(acc, state, move, knight_off, 8, wk);
         nl = _mm512_reduce_add_epi32(acc);
 #else
         {
             __m256i acc_sp = _mm256_setzero_si256();
-            acc_sp = ring_acc_avx512_32(acc_sp, state, move, orth_off, 4, nn_WO[s]);
-            acc_sp = ring_acc_avx512_32(acc_sp, state, move, diag_off, 4, nn_WD[s]);
-            acc_sp = ring_acc_avx512_32(acc_sp, state, move, knight_off, 8, nn_WK[s]);
+            acc_sp = ring_acc_avx512_32(acc_sp, state, move, orth_off, 4, wo);
+            acc_sp = ring_acc_avx512_32(acc_sp, state, move, diag_off, 4, wd);
+            acc_sp = ring_acc_avx512_32(acc_sp, state, move, knight_off, 8, wk);
             nl = _mm512_reduce_add_epi32(acc) +
                  _mm512_reduce_add_epi32(_mm512_zextsi256_si512(acc_sp));
         }
@@ -846,12 +884,12 @@ int nn_policy(const NnState *state, Move move, Stone side)
         int k;
         for (k = 0; k < NN_DIM; k += 32) {
             __m256i h32 = _mm256_loadu_si256((const __m256i *)(ch + k));
-            __m256i w32 = _mm256_loadu_si256((const __m256i *)(nn_WP[s] + k));
+            __m256i w32 = _mm256_loadu_si256((const __m256i *)(wp + k));
             acc = _mm256_dpbusd_epi32(acc, h32, w32);
         }
-        acc = ring_acc_avxvnni(acc, state, move, orth_off, 4, nn_WO[s]);
-        acc = ring_acc_avxvnni(acc, state, move, diag_off, 4, nn_WD[s]);
-        acc = ring_acc_avxvnni(acc, state, move, knight_off, 8, nn_WK[s]);
+        acc = ring_acc_avxvnni(acc, state, move, orth_off, 4, wo);
+        acc = ring_acc_avxvnni(acc, state, move, diag_off, 4, wd);
+        acc = ring_acc_avxvnni(acc, state, move, knight_off, 8, wk);
         nl = hsum_epi32(acc);
     }
 #elif defined(__AVX2__)
@@ -860,22 +898,21 @@ int nn_policy(const NnState *state, Move move, Stone side)
         int k;
         for (k = 0; k < NN_DIM; k += 16) {
             __m256i h = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(ch + k)));
-            __m256i w = _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(nn_WP[s] + k)));
+            __m256i w = _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(wp + k)));
             acc = _mm256_add_epi32(acc, _mm256_madd_epi16(w, h));
         }
         nl = hsum_epi32(acc);
-        nl += ring_dot_avx2(state, move, orth_off, 4, nn_WO[s]);
-        nl += ring_dot_avx2(state, move, diag_off, 4, nn_WD[s]);
-        nl += ring_dot_avx2(state, move, knight_off, 8, nn_WK[s]);
+        nl += ring_dot_avx2(state, move, orth_off, 4, wo);
+        nl += ring_dot_avx2(state, move, diag_off, 4, wd);
+        nl += ring_dot_avx2(state, move, knight_off, 8, wk);
     }
 #else
     {
-        const int8_t * restrict wp = nn_WP[s];
         int k;
         for (k = 0; k < NN_DIM; ++k) nl += (int32_t)wp[k] * (int32_t)ch[k];
-        nl += ring_dot_scalar(state, move, orth_off, 4, nn_WO[s]);
-        nl += ring_dot_scalar(state, move, diag_off, 4, nn_WD[s]);
-        nl += ring_dot_scalar(state, move, knight_off, 8, nn_WK[s]);
+        nl += ring_dot_scalar(state, move, orth_off, 4, wo);
+        nl += ring_dot_scalar(state, move, diag_off, 4, wd);
+        nl += ring_dot_scalar(state, move, knight_off, 8, wk);
     }
 #endif
     return (int)(lin * 4 + nl / 64);

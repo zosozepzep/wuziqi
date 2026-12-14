@@ -16,7 +16,7 @@ from torch.nn import functional as F
 
 from . import patterns
 from .intref import (DIM, DIAG_OFFSETS, KNIGHT_OFFSETS, ORTH_OFFSETS,
-                     SPATIAL_DIM, VAL_H1, VAL_H2, VAL_IN, VAL_PHASES)
+                     POL_PHASES, SPATIAL_DIM, VAL_H1, VAL_H2, VAL_IN, VAL_PHASES)
 
 FEATURE_SCALE = 1024.0    # F = round(phi * 1024), clamped to [-8192, 8191]
 WEIGHT_SCALE = 64.0       # W = round(w * 64)
@@ -44,11 +44,17 @@ def _make_ring_kernel(offsets):
 
 
 class LineNet(nn.Module):
-    def __init__(self, dim=DIM, hidden=512, dropout=0.0):
+    def __init__(self, dim=DIM, hidden=512, dropout=0.0, val_phases=VAL_PHASES, pol_phases=POL_PHASES):
         super().__init__()
         if dim != DIM:
             raise ValueError(f"the C inference is built for {DIM} features")
+        if val_phases not in (4, 6):
+            raise ValueError(f"unsupported val_phases={val_phases}; expected 4 or 6")
+        if pol_phases not in (1, 4):
+            raise ValueError(f"unsupported pol_phases={pol_phases}; expected 1 or 4")
         self.dropout = float(dropout)
+        self.val_phases = int(val_phases)
+        self.pol_phases = int(pol_phases)
         cells = np.stack([(patterns.CANON.astype(np.int64) >> (2 * i)) & 3 for i in range(patterns.SPAN)], axis=1)
         self.register_buffer("cells", torch.from_numpy(cells))
         self.register_buffer("raw_to_id", torch.from_numpy(patterns.RAW_TO_ID.astype(np.int64)))
@@ -62,17 +68,23 @@ class LineNet(nn.Module):
             nn.Linear(hidden, hidden), nn.ReLU(),
             nn.Linear(hidden, hidden), nn.ReLU(),
             nn.Linear(hidden, dim + 2))
-        # Index 0: black to move, 1: white to move; Value head split across 4 game phases.
-        self.wp = nn.Parameter(torch.empty(2, dim))
-        self.wo = nn.Parameter(torch.empty(2, SPATIAL_DIM))
-        self.wd = nn.Parameter(torch.empty(2, SPATIAL_DIM))
-        self.wk = nn.Parameter(torch.empty(2, SPATIAL_DIM))
-        self.w1 = nn.Parameter(torch.empty(2, VAL_PHASES, VAL_H1, VAL_IN))
-        self.w2 = nn.Parameter(torch.empty(2, VAL_PHASES, VAL_H2, VAL_H1))
-        self.w3 = nn.Parameter(torch.empty(2, VAL_PHASES, VAL_H2))
-        self.b1 = nn.Parameter(torch.zeros(2, VAL_PHASES, VAL_H1))
-        self.b2 = nn.Parameter(torch.zeros(2, VAL_PHASES, VAL_H2))
-        self.b3 = nn.Parameter(torch.zeros(2, VAL_PHASES))
+        # Index 0: black to move, 1: white to move; Value & Policy split across game phases.
+        if self.pol_phases > 1:
+            self.wp = nn.Parameter(torch.empty(2, self.pol_phases, dim))
+            self.wo = nn.Parameter(torch.empty(2, self.pol_phases, SPATIAL_DIM))
+            self.wd = nn.Parameter(torch.empty(2, self.pol_phases, SPATIAL_DIM))
+            self.wk = nn.Parameter(torch.empty(2, self.pol_phases, SPATIAL_DIM))
+        else:
+            self.wp = nn.Parameter(torch.empty(2, dim))
+            self.wo = nn.Parameter(torch.empty(2, SPATIAL_DIM))
+            self.wd = nn.Parameter(torch.empty(2, SPATIAL_DIM))
+            self.wk = nn.Parameter(torch.empty(2, SPATIAL_DIM))
+        self.w1 = nn.Parameter(torch.empty(2, self.val_phases, VAL_H1, VAL_IN))
+        self.w2 = nn.Parameter(torch.empty(2, self.val_phases, VAL_H2, VAL_H1))
+        self.w3 = nn.Parameter(torch.empty(2, self.val_phases, VAL_H2))
+        self.b1 = nn.Parameter(torch.zeros(2, self.val_phases, VAL_H1))
+        self.b2 = nn.Parameter(torch.zeros(2, self.val_phases, VAL_H2))
+        self.b3 = nn.Parameter(torch.zeros(2, self.val_phases))
         for weight, fan in ((self.wp, dim), (self.wo, SPATIAL_DIM * 4),
                             (self.wd, SPATIAL_DIM * 4), (self.wk, SPATIAL_DIM * 8),
                             (self.w1, VAL_IN), (self.w2, VAL_H1), (self.w3, VAL_H2)):
@@ -129,9 +141,12 @@ class LineNet(nn.Module):
         else:
             h = cell_sum.clamp(0.0, 127.0 / 128.0)
 
-        # Value head: 256-dim dual-scale (acc/16 + acc/256) routed to 4 game-phase MLPs (256 -> 96 -> 64 -> 1).
+        # Value head: dual-scale (acc/16 + acc/256) routed to 4- or 6-phase MLPs (384 -> 128 -> 64 -> 1).
         mc = (board != 0).sum(dim=(1, 2))
-        p = (mc > 16).long() + (mc > 32).long() + (mc > 56).long()
+        if self.val_phases == 6:
+            p = (mc > 12).long() + (mc > 22).long() + (mc > 34).long() + (mc > 48).long() + (mc > 68).long()
+        else:
+            p = (mc > 16).long() + (mc > 32).long() + (mc > 56).long()
         acc = h.sum(dim=(1, 2))
         scaled_lo = acc / 16.0
         scaled_hi = acc / 256.0
@@ -158,10 +173,17 @@ class LineNet(nn.Module):
         lin_both = F.embedding_bag(flat_ids, scores, mode="sum").reshape(batch, -1, 2)
         lin_policy = lin_both[:, :, 0] * (s == 0).unsqueeze(1) + lin_both[:, :, 1] * (s == 1).unsqueeze(1)
 
-        wp = _quant(self.wp, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
-        wo = _quant(self.wo, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
-        wd = _quant(self.wd, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
-        wk = _quant(self.wk, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
+        if self.pol_phases == 4:
+            pp = (mc > 16).long() + (mc > 32).long() + (mc > 56).long()
+            wp = _quant(self.wp, WEIGHT_SCALE, -128, 127, self.fake_quant)[s, pp]
+            wo = _quant(self.wo, WEIGHT_SCALE, -128, 127, self.fake_quant)[s, pp]
+            wd = _quant(self.wd, WEIGHT_SCALE, -128, 127, self.fake_quant)[s, pp]
+            wk = _quant(self.wk, WEIGHT_SCALE, -128, 127, self.fake_quant)[s, pp]
+        else:
+            wp = _quant(self.wp, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
+            wo = _quant(self.wo, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
+            wd = _quant(self.wd, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
+            wk = _quant(self.wk, WEIGHT_SCALE, -128, 127, self.fake_quant)[s]
 
         nl_policy = torch.einsum("bmk,bk->bm", h.reshape(batch, -1, DIM), wp)
         # Depthwise 5x5 ring sums on the first SPATIAL_DIM channels (NCHW layout).

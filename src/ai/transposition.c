@@ -1,4 +1,5 @@
 #include "transposition.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -67,13 +68,18 @@ void tt_init(TranspositionTable *table, int megabytes)
 {
     size_t raw = (size_t)megabytes * 1024 * 1024 / sizeof(TTBucket);
     size_t capacity = floor_pow2(raw);
+    table->raw_alloc = NULL;
     table->buckets = NULL;
     table->count = 0;
     table->mask = 0;
     table->generation = 1;
     if (!capacity) return;
-    table->buckets = (TTBucket *)calloc(capacity, sizeof(TTBucket));
-    if (table->buckets) {
+    /* Allocate with 64-byte alignment padding using portable pure C11 calloc. */
+    table->raw_alloc = calloc(capacity * sizeof(TTBucket) + 63u, 1u);
+    if (table->raw_alloc) {
+        uintptr_t addr = (uintptr_t)table->raw_alloc;
+        uintptr_t aligned = (addr + (uintptr_t)63u) & ~(uintptr_t)63u;
+        table->buckets = (TTBucket *)aligned;
         table->count = capacity;
         table->mask = capacity - 1;
     }
@@ -81,7 +87,8 @@ void tt_init(TranspositionTable *table, int megabytes)
 
 void tt_destroy(TranspositionTable *table)
 {
-    free(table->buckets);
+    free(table->raw_alloc);
+    table->raw_alloc = NULL;
     table->buckets = NULL;
     table->count = 0;
     table->mask = 0;
@@ -106,7 +113,7 @@ int tt_probe(const TranspositionTable *table, uint64_t key, TTEntry *out)
     int i;
     if (!table->count) return 0;
     bucket = &table->buckets[key & table->mask];
-    for (i = 0; i < 2; ++i) {
+    for (i = 0; i < 4; ++i) {
         uint64_t data = tt_load_u64(&bucket->slots[i].data);
         uint64_t kx = tt_load_u64(&bucket->slots[i].key_xor);
         if ((kx ^ data) == key && ((data >> 48) & 0x03u) != TT_EMPTY) {
@@ -128,65 +135,43 @@ void tt_store(TranspositionTable *table, uint64_t key, int depth, int extensions
               int ply, int score, TTBound bound, Move move)
 {
     TTBucket *bucket;
-    uint64_t d0, kx0, d1, kx1, packed;
-    int stored_score, b0, b1;
+    uint64_t packed;
+    int stored_score, i, empty_idx = -1, victim_idx = 0, worst_val = 1000000;
+    unsigned char gen = table->generation;
     if (!table->count) return;
     bucket = &table->buckets[key & table->mask];
     stored_score = score > AI_MATE_SCORE / 2 ? score + ply : score < -AI_MATE_SCORE / 2 ? score - ply : score;
-    packed = pack_entry(stored_score, move, depth, extensions, bound, table->generation);
+    packed = pack_entry(stored_score, move, depth, extensions, bound, gen);
 
-    d0 = tt_load_u64(&bucket->slots[0].data);
-    kx0 = tt_load_u64(&bucket->slots[0].key_xor);
-    b0 = (int)((d0 >> 48) & 0x03u);
-    /* Same key in depth-preferred slot[0]: update in place unless strictly shallower same-gen. */
-    if (b0 != TT_EMPTY && (kx0 ^ d0) == key) {
-        unsigned char g0 = (unsigned char)((d0 >> 50) & 0xffu);
-        int depth0 = (int)((d0 >> 36) & 0xffu) - 128;
-        if (g0 != table->generation || depth >= depth0 || bound == TT_EXACT) {
-            tt_store_u64(&bucket->slots[0].data, packed);
-            tt_store_u64(&bucket->slots[0].key_xor, key ^ packed);
+    for (i = 0; i < 4; ++i) {
+        uint64_t d = tt_load_u64(&bucket->slots[i].data);
+        uint64_t kx = tt_load_u64(&bucket->slots[i].key_xor);
+        int b = (int)((d >> 48) & 0x03u);
+        if (b == TT_EMPTY) {
+            if (empty_idx < 0) empty_idx = i;
+            continue;
         }
-        return;
-    }
-
-    d1 = tt_load_u64(&bucket->slots[1].data);
-    kx1 = tt_load_u64(&bucket->slots[1].key_xor);
-    b1 = (int)((d1 >> 48) & 0x03u);
-    /* Same key in always-replace slot[1]: update in place (or promote if deeper). */
-    if (b1 != TT_EMPTY && (kx1 ^ d1) == key) {
-        int depth0 = (int)((d0 >> 36) & 0xffu) - 128;
-        unsigned char g0 = (unsigned char)((d0 >> 50) & 0xffu);
-        if (b0 == TT_EMPTY || g0 != table->generation || depth >= depth0) {
-            /* Promote to slot[0] and demote old slot[0] to slot[1]. */
-            tt_store_u64(&bucket->slots[1].data, d0);
-            tt_store_u64(&bucket->slots[1].key_xor, kx0);
-            tt_store_u64(&bucket->slots[0].data, packed);
-            tt_store_u64(&bucket->slots[0].key_xor, key ^ packed);
-        } else {
-            tt_store_u64(&bucket->slots[1].data, packed);
-            tt_store_u64(&bucket->slots[1].key_xor, key ^ packed);
-        }
-        return;
-    }
-
-    /* New key: replace slot[0] if empty, stale generation, or depth >= slot[0].depth. */
-    if (b0 == TT_EMPTY) {
-        tt_store_u64(&bucket->slots[0].data, packed);
-        tt_store_u64(&bucket->slots[0].key_xor, key ^ packed);
-        return;
-    }
-    {
-        unsigned char g0 = (unsigned char)((d0 >> 50) & 0xffu);
-        int depth0 = (int)((d0 >> 36) & 0xffu) - 128;
-        if (g0 != table->generation || depth >= depth0) {
-            tt_store_u64(&bucket->slots[1].data, d0);
-            tt_store_u64(&bucket->slots[1].key_xor, kx0);
-            tt_store_u64(&bucket->slots[0].data, packed);
-            tt_store_u64(&bucket->slots[0].key_xor, key ^ packed);
+        if ((kx ^ d) == key) {
+            unsigned char g = (unsigned char)((d >> 50) & 0xffu);
+            int old_depth = (int)((d >> 36) & 0xffu) - 128;
+            if (g != gen || depth >= old_depth - 2 || bound == TT_EXACT) {
+                tt_store_u64(&bucket->slots[i].data, packed);
+                tt_store_u64(&bucket->slots[i].key_xor, key ^ packed);
+            }
             return;
         }
+        {
+            unsigned char g = (unsigned char)((d >> 50) & 0xffu);
+            int old_depth = (int)((d >> 36) & 0xffu) - 128;
+            int age_dist = (int)(unsigned char)(gen - g);
+            int val = old_depth - 8 * age_dist;
+            if (val < worst_val) {
+                worst_val = val;
+                victim_idx = i;
+            }
+        }
     }
-    /* Otherwise place in always-replace slot[1]. */
-    tt_store_u64(&bucket->slots[1].data, packed);
-    tt_store_u64(&bucket->slots[1].key_xor, key ^ packed);
+    i = empty_idx >= 0 ? empty_idx : victim_idx;
+    tt_store_u64(&bucket->slots[i].data, packed);
+    tt_store_u64(&bucket->slots[i].key_xor, key ^ packed);
 }

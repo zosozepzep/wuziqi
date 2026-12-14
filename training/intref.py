@@ -26,13 +26,38 @@ DIM = 192
 VAL_IN = 384
 VAL_H1 = 128
 VAL_H2 = 64
-VAL_PHASES = 4
+VAL_PHASES = 6
+POL_PHASES = 4
 SPATIAL_DIM = 64
 KEYS = ("F", "P", "WP", "WO", "WD", "WK", "W1", "B1", "W2", "B2", "W3", "B3")
 SCORE_LIMIT = 1000000
 
 
-def value_phase(move_count):
+def value_phase(move_count, phases=VAL_PHASES):
+    if phases == 6:
+        if move_count <= 12:
+            return 0
+        if move_count <= 22:
+            return 1
+        if move_count <= 34:
+            return 2
+        if move_count <= 48:
+            return 3
+        if move_count <= 68:
+            return 4
+        return 5
+    if move_count <= 16:
+        return 0
+    if move_count <= 32:
+        return 1
+    if move_count <= 56:
+        return 2
+    return 3
+
+
+def policy_phase(move_count, phases=POL_PHASES):
+    if phases <= 1:
+        return 0
     if move_count <= 16:
         return 0
     if move_count <= 32:
@@ -83,7 +108,8 @@ def evaluate(weights, board, side):
     """(score, out) from the point of view of side (1 black, 2 white) to move."""
     board = np.asarray(board)
     s = side - 1
-    p = value_phase(int((board != 0).sum()))
+    val_phases = int(weights["W1"].shape[1])
+    p = value_phase(int((board != 0).sum()), phases=val_phases)
     h, _ = _cell_hidden(weights, board)
     acc = h.astype(np.int64).sum(axis=(0, 1))
     x_lo = np.where(acc <= 0, 0, np.minimum(127, acc >> 4)).astype(np.int64)
@@ -101,12 +127,23 @@ def policy(weights, board, side):
     s = side - 1
     h, ids = _cell_hidden(weights, board)
     lin = weights["P"][s][ids].astype(np.int32).sum(axis=2)
-    sp_dim = weights["WO"].shape[1]
+    if weights["WP"].ndim == 3:
+        pp = policy_phase(int((board != 0).sum()), phases=int(weights["WP"].shape[1]))
+        wp = weights["WP"][s, pp].astype(np.int32)
+        wo = weights["WO"][s, pp].astype(np.int32)
+        wd = weights["WD"][s, pp].astype(np.int32)
+        wk = weights["WK"][s, pp].astype(np.int32)
+    else:
+        wp = weights["WP"][s].astype(np.int32)
+        wo = weights["WO"][s].astype(np.int32)
+        wd = weights["WD"][s].astype(np.int32)
+        wk = weights["WK"][s].astype(np.int32)
+    sp_dim = wo.shape[0]
     h_sp = h[:, :, :sp_dim]
-    nl = (h @ weights["WP"][s].astype(np.int32))
-    nl += (_sum_offsets(h_sp, ORTH_OFFSETS) @ weights["WO"][s].astype(np.int32))
-    nl += (_sum_offsets(h_sp, DIAG_OFFSETS) @ weights["WD"][s].astype(np.int32))
-    nl += (_sum_offsets(h_sp, KNIGHT_OFFSETS) @ weights["WK"][s].astype(np.int32))
+    nl = (h @ wp)
+    nl += (_sum_offsets(h_sp, ORTH_OFFSETS) @ wo)
+    nl += (_sum_offsets(h_sp, DIAG_OFFSETS) @ wd)
+    nl += (_sum_offsets(h_sp, KNIGHT_OFFSETS) @ wk)
     scores = (lin * 4 + _trunc_div(nl, 64)).astype(np.int32)
     scores[board != 0] = 0
     return scores

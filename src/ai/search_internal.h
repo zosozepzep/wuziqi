@@ -7,6 +7,7 @@ typedef struct {
     SearchResult *stats;
     uint64_t started;
     uint64_t soft_limit_ms; /* 0 = use limits->time_limit_ms */
+    uint32_t clock_ticks; /* Throttles expensive OS clock queries in timed modern search. */
     volatile int *shared_stop; /* Optional atomic/volatile stop flag shared across SMP threads. */
     int aborted;
     SearchStop stop;

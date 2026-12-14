@@ -53,6 +53,8 @@ int nn_output(const NnState *state, Stone side);
 #define NN_FLAG_WHITE_FOUR       (1u << 3)
 #define NN_FLAG_WHITE_OPEN_FOUR  (1u << 4)
 #define NN_FLAG_WHITE_OPEN_THREE (1u << 5)
+#define NN_FLAG_BLACK_WIN        (1u << 6)
+#define NN_FLAG_WHITE_WIN        (1u << 7)
 
 /* Ordering score of an empty point for the side to move. */
 int nn_policy(const NnState *state, Move move, Stone side);

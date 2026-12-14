@@ -18,9 +18,9 @@ typedef struct {
     TTAtomicU64 data;
 } TTSlot;
 
-/* 2-slot bucket (32 bytes): slot[0] depth-preferred, slot[1] always-replace. */
+/* 4-slot 64-byte cache-line aligned bucket for high hit-rate Lazy SMP. */
 typedef struct {
-    TTSlot slots[2];
+    TTSlot slots[4];
 } TTBucket;
 
 /* Unpacked transposition entry returned by tt_probe. */
@@ -35,6 +35,7 @@ typedef struct {
 } TTEntry;
 
 typedef struct {
+    void *raw_alloc;
     TTBucket *buckets;
     size_t count; /* Number of buckets (power of 2). */
     size_t mask;

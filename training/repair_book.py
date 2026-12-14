@@ -351,8 +351,11 @@ def main():
 
     engine = Path(args.engine).resolve()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = LineNet(hidden=args.model_hidden).to(device)
-    model.load_state_dict(torch.load(args.model_pt, map_location=device, weights_only=True))
+    sd = torch.load(args.model_pt, map_location=device, weights_only=True)
+    vp = int(sd["w1"].shape[1]) if "w1" in sd else 6
+    pp = int(sd["wp"].shape[1]) if ("wp" in sd and sd["wp"].ndim == 3) else 1
+    model = LineNet(hidden=args.model_hidden, val_phases=vp, pol_phases=pp).to(device)
+    model.load_state_dict(sd)
     model.eval()
     model.fake_quant = True
 

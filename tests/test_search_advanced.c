@@ -71,13 +71,17 @@ static void test_transposition(void)
     CHECK(tt_probe(&table, 123, &entry) && entry.bound == TT_LOWER && entry.extensions == 1);
     CHECK(tt_score(&entry, 2) == -AI_MATE_SCORE + 5);
     tt_store(&table, 123 + table.count, 5, 2, 0, 42, TT_UPPER, at(1,2));
-    /* 2-slot bucket keeps both 123 (demoted to slot 1) and the deeper colliding key (slot 0). */
+    tt_store(&table, 123 + 2 * table.count, 6, 2, 0, 99, TT_EXACT, at(2,3));
+    tt_store(&table, 123 + 3 * table.count, 7, 2, 0, 108, TT_EXACT, at(3,2));
+    /* 4-slot 64-byte bucket keeps all four colliding keys simultaneously. */
     CHECK(tt_probe(&table, 123, &entry));
     CHECK(tt_probe(&table, 123 + table.count, &entry) && entry.score == 42);
-    /* A third deeper colliding key evicts the shallowest entry in the bucket. */
-    tt_store(&table, 123 + 2 * table.count, 6, 2, 0, 99, TT_EXACT, at(2,3));
-    CHECK(!tt_probe(&table, 123, &entry));
     CHECK(tt_probe(&table, 123 + 2 * table.count, &entry) && entry.score == 99);
+    CHECK(tt_probe(&table, 123 + 3 * table.count, &entry) && entry.score == 108);
+    /* A fifth deeper colliding key evicts the shallowest entry (depth=4, key=123). */
+    tt_store(&table, 123 + 4 * table.count, 8, 2, 0, 120, TT_EXACT, at(4,4));
+    CHECK(!tt_probe(&table, 123, &entry));
+    CHECK(tt_probe(&table, 123 + 4 * table.count, &entry) && entry.score == 120);
     tt_destroy(&table);
 }
 
