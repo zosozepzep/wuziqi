@@ -314,7 +314,7 @@ def main():
                         help="AND-node branching width profile")
     parser.add_argument("--focus-eval", type=int, default=350,
                         help="at deep plies, narrow AND branching to top-1 when |eval| exceeds this threshold")
-    parser.add_argument("--model-pt", default=str(ROOT / "training/runs/mix192-p4-stage20/model.pt"))
+    parser.add_argument("--model-pt", default=str(ROOT / "training/runs/mix192-p4-stage21-v3/model.pt"))
     parser.add_argument("--model-hidden", type=int, default=1024)
     parser.add_argument("--merge-c-book", default="", help="optional legacy C opening_book.c (deprecated)")
     parser.add_argument("--resume-gbook", default="", help="existing .gbook to reuse already-evaluated OR nodes")
@@ -330,6 +330,9 @@ def main():
     exclude_paths = list(args.exclude)
     if not exclude_paths:
         exclude_paths = [p for p in sorted((ROOT / "data/openings").glob("*.json")) if p.name != "renju-26.json"]
+    renju26_raw = json.loads((ROOT / "data/openings/renju-26.json").read_text(encoding="utf-8"))["openings"]
+    renju26_fams = {family([tuple(m) for m in o["moves"]], 15) for o in renju26_raw}
+    renju26_keys = {canonical_key_and_t([tuple(m) for m in o["moves"]])[0] for o in renju26_raw}
     excluded = set()
     excluded_keys = set()
     for p in exclude_paths:
@@ -337,8 +340,12 @@ def main():
             for o in json.loads(p.read_text(encoding="utf-8")).get("openings", []):
                 mvs = [tuple(m) for m in o["moves"]]
                 if len(mvs) >= 2:
-                    excluded.add(family(mvs, 15))
+                    fam = family(mvs, 15)
                     ek, _ = canonical_key_and_t(mvs)
+                    # Keep the 26 official 3-ply classic openings protected (dev.json shares diagonal=indirect-07)
+                    if fam in renju26_fams or ek in renju26_keys:
+                        continue
+                    excluded.add(fam)
                     excluded_keys.add(ek)
 
     engine = Path(args.engine).resolve()
