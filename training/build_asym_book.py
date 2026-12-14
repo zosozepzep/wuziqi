@@ -294,32 +294,52 @@ def write_gbook(entries_dict, out_path, max_ply):
     return len(items), out.stat().st_size
 
 
+def dropout_child_cost(parent_cost, reply_rank, parent_abs_eval, ply, our_parity=0):
+    """Drop-out Expansion path cost: prioritizes likely, contested, shallow-to-deep main lines."""
+    rank_pen = 0.0 if reply_rank == 0 else (1.2 + 0.85 * (reply_rank - 1))
+    eval_pen = min(4.0, abs(int(parent_abs_eval)) / 250.0)
+    ply_pen = 0.45
+    white_bonus = -0.15 if (our_parity == 1 and abs(int(parent_abs_eval)) <= 250) else 0.0
+    return round(float(parent_cost) + rank_pen + eval_pen + ply_pen + white_bonus, 4)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nodes", type=int, default=60000, help="Rapfi nodes for OR-node best move")
     parser.add_argument("--and-nodes", type=int, default=12000, help="Rapfi nodes for AND-node strongest reply")
     parser.add_argument("--procs", type=int, default=16)
-    parser.add_argument("--max-ply", type=int, default=12)
+    parser.add_argument("--max-ply", type=int, default=24)
     parser.add_argument("--max-entries", type=int, default=45000)
     parser.add_argument("--branch-profile", choices=["standard", "wide", "xwide"], default="standard",
                         help="AND-node branching width profile")
     parser.add_argument("--focus-eval", type=int, default=350,
                         help="at deep plies, narrow AND branching to top-1 when |eval| exceeds this threshold")
-    parser.add_argument("--model-pt", default=str(ROOT / "training/runs/mix128-p4-stage16/model.pt"))
-    parser.add_argument("--model-hidden", type=int, default=768)
-    parser.add_argument("--merge-c-book", default=str(ROOT / "src/ai/opening_book.c"))
+    parser.add_argument("--model-pt", default=str(ROOT / "training/runs/mix192-p4-stage20/model.pt"))
+    parser.add_argument("--model-hidden", type=int, default=1024)
+    parser.add_argument("--merge-c-book", default="", help="optional legacy C opening_book.c (deprecated)")
     parser.add_argument("--resume-gbook", default="", help="existing .gbook to reuse already-evaluated OR nodes")
+    parser.add_argument("--drop-legacy-ply0", action="store_true", default=True,
+                        help="purge legacy ply=0 entries inherited from removed static C book")
+    parser.add_argument("--keep-legacy-ply0", action="store_false", dest="drop_legacy_ply0")
     parser.add_argument("--seed-games", nargs="*", default=[], help="games.jsonl files for Book Learning seeds")
     parser.add_argument("--exclude", type=Path, action="append", default=[])
     parser.add_argument("--engine", default=str(ROOT / "enemy/rapfi/pbrain-rapfi-windows-avx512vnni.exe"))
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
+    exclude_paths = list(args.exclude)
+    if not exclude_paths:
+        exclude_paths = [p for p in sorted((ROOT / "data/openings").glob("*.json")) if p.name != "renju-26.json"]
     excluded = set()
-    for p in args.exclude:
+    excluded_keys = set()
+    for p in exclude_paths:
         if p.exists():
-            for o in json.loads(p.read_text(encoding="utf-8"))["openings"]:
-                excluded.add(family(o["moves"], 15))
+            for o in json.loads(p.read_text(encoding="utf-8")).get("openings", []):
+                mvs = [tuple(m) for m in o["moves"]]
+                if len(mvs) >= 2:
+                    excluded.add(family(mvs, 15))
+                    ek, _ = canonical_key_and_t(mvs)
+                    excluded_keys.add(ek)
 
     engine = Path(args.engine).resolve()
     t0 = time.time()
@@ -330,16 +350,25 @@ def main():
     model.eval()
     model.fake_quant = True
 
-    # Start with merged existing static C book + optional resume .gbook
+    # Start with optional resume .gbook (purging any excluded eval keys & optional legacy ply=0)
     all_entries = parse_existing_c_book(args.merge_c_book) if args.merge_c_book else {}
     resumed_high = {}  # key -> entry for positions with exact ply metadata (already Rapfi-evaluated)
+    purged_eval = 0
+    purged_legacy = 0
     if args.resume_gbook and Path(args.resume_gbook).exists():
         loaded = load_gbook(args.resume_gbook)
         for k, entry in loaded.items():
+            if k in excluded_keys:
+                purged_eval += 1
+                continue
+            if args.drop_legacy_ply0 and entry[4] == 0:
+                purged_legacy += 1
+                continue
             all_entries[k] = entry
             if entry[4] > 0:  # ply > 0 means evaluated by build_asym_book with Rapfi
                 resumed_high[k] = entry
-    print(f"[asym] initial entries: {len(all_entries)} (reusable Rapfi OR entries: {len(resumed_high)})", flush=True)
+    print(f"[asym] initial entries: {len(all_entries)} (reusable Rapfi OR: {len(resumed_high)}, "
+          f"purged eval={purged_eval}, legacy_ply0={purged_legacy})", flush=True)
 
     # Seed frontier: ply 0, ply 1, ply 2 (direct & indirect), and all 26 classic Renju 3-ply openings
     seed_positions = []
@@ -421,27 +450,28 @@ def main():
         all_entries[key] = (key, cr, cc, flags, len(moves), ev)
         or_evaluated.add(key)
 
-    # Build dual-perspective asymmetric frontiers from the 26 classic openings
-    and_queue = []  # list of (our_parity, moves, parent_abs_eval)
-    seen_and = set()
+    # Build dual-perspective Drop-out Expansion frontiers from the 26 classic openings
+    and_queue = []  # list of (path_cost, our_parity, moves, parent_abs_eval)
+    seen_and = {}   # (our_parity, key) -> best path_cost seen
 
-    def push_and(our_parity, moves, parent_abs_eval=0):
+    def push_and(our_parity, moves, parent_abs_eval=0, path_cost=0.0):
         if len(moves) >= args.max_ply:
             return
         key, _ = canonical_key_and_t(moves)
         tag_k = (our_parity, key)
-        if tag_k in seen_and:
+        prev = seen_and.get(tag_k)
+        if prev is not None and prev <= path_cost:
             return
-        seen_and.add(tag_k)
-        and_queue.append((our_parity, moves, parent_abs_eval))
+        seen_and[tag_k] = path_cost
+        and_queue.append((path_cost, our_parity, moves, parent_abs_eval))
 
     for o in renju26:
         m3 = [tuple(m) for m in o["moves"]]
-        push_and(0, m3, 0)
+        push_and(0, m3, 0, 0.0)
         k3, _ = canonical_key_and_t(m3)
         if k3 in seed_res:
             _, _, ev3, _, _, mv3 = seed_res[k3]
-            push_and(1, m3 + [mv3], abs(ev3))
+            push_and(1, m3 + [mv3], abs(ev3), 0.2)
 
     # Also expand after Book Learning seed moves so opponent counter-lines get deep coverage
     for gk in game_seed_keys:
@@ -460,7 +490,8 @@ def main():
                     break
                 pos.play(r, c)
             if ok and pos.result == "ongoing":
-                push_and(len(moves_g) % 2, child_and, abs(ev_g))
+                # Give real-game Book Learning lines top priority (small initial path cost)
+                push_and(len(moves_g) % 2, child_and, abs(ev_g), 0.1 * len(child_and))
 
     def k_for_node(ply, parent_abs_eval):
         if args.branch_profile == "xwide":
@@ -495,20 +526,21 @@ def main():
             return 3
         if ply <= 13:
             return 2
-        # Deep plies (14..19): focus width=2 on contested lines, narrow decisive lines to top-1
+        # Deep plies (14..23): focus width=2 on contested lines, narrow decisive lines to top-1
         return 1 if parent_abs_eval > args.focus_eval else 2
 
     round_idx = 0
     while and_queue and len(all_entries) < args.max_entries:
         round_idx += 1
         rem_budget = args.max_entries - len(all_entries)
-        and_queue.sort(key=lambda x: (len(x[1]), x[2]))
+        # Drop-out Expansion: pop lowest cumulative path cost first (tie-break by ply & eval closeness)
+        and_queue.sort(key=lambda x: (x[0], len(x[2]), x[3]))
         max_and_batch = max(400, min(len(and_queue), rem_budget + 500, 4000))
         cur_and = and_queue[:max_and_batch]
         and_queue = and_queue[max_and_batch:]
 
-        and_moves_list = [m for _, m, _ in cur_and]
-        and_k_list = [k_for_node(len(m), pev) for _, m, pev in cur_and]
+        and_moves_list = [m for _, _, m, _ in cur_and]
+        and_k_list = [k_for_node(len(m), pev) for _, _, m, pev in cur_and]
         # Compute GPU policy replies with per-item K
         k_iter = iter(and_k_list)
         gpu_replies = gpu_topk_replies(model, device, and_moves_list, lambda _ply: next(k_iter))
@@ -532,13 +564,13 @@ def main():
             fresh_and = eval_batch_rapfi(engine, args.and_nodes, args.procs, and_to_eval, tag=f"r{round_idx}-and")
             and_rapfi_res.update(fresh_and)
             for k, (cr, cc, ev, flags, moves, mv) in fresh_and.items():
-                if k not in or_evaluated:
+                if k not in or_evaluated and k not in excluded_keys:
                     all_entries[k] = (k, cr, cc, flags, len(moves), ev)
 
         # Collect next OR positions = AND position + each opponent candidate reply
         next_or_items = []
-        next_or_parity = {}
-        for (our_parity, moves, pev), cands, k_lim in zip(cur_and, gpu_replies, and_k_list):
+        next_or_meta = {}  # ck -> dict[our_parity -> min child_cost]
+        for (parent_cost, our_parity, moves, pev), cands, k_lim in zip(cur_and, gpu_replies, and_k_list):
             k_and, _ = canonical_key_and_t(moves)
             merged_cands = []
             if k_and in and_rapfi_res:
@@ -548,7 +580,7 @@ def main():
                     merged_cands.append(c)
                 if len(merged_cands) >= k_lim + (1 if len(moves) <= 8 else 0):
                     break
-            for reply in merged_cands:
+            for rank_i, reply in enumerate(merged_cands):
                 child = moves + [reply]
                 if len(child) > args.max_ply:
                     continue
@@ -564,18 +596,27 @@ def main():
                 if family(child, 15) in excluded:
                     continue
                 ck, ct = canonical_key_and_t(child)
-                if ck not in or_evaluated and ck not in next_or_parity:
+                if ck in excluded_keys:
+                    continue
+                if ck not in or_evaluated and ck not in next_or_meta:
                     if len(next_or_items) + len(all_entries) >= args.max_entries and ck not in resumed_high:
                         continue
                     next_or_items.append((ck, ct, child))
-                next_or_parity.setdefault(ck, set()).add(our_parity)
+                child_cost = dropout_child_cost(parent_cost, rank_i, pev, len(child), our_parity)
+                pmap = next_or_meta.setdefault(ck, {})
+                if our_parity not in pmap or child_cost < pmap[our_parity]:
+                    pmap[our_parity] = child_cost
 
         if not next_or_items:
             break
 
         or_res, or_reused = resolve_or_batch(next_or_items, tag=f"r{round_idx}-or")
-        print(f"[asym] round {round_idx}: AND={len(cur_and)} (new_and={len(and_to_eval)}) -> OR={len(or_res)} (reused={or_reused}, new={len(or_res)-or_reused}, total={len(all_entries)})", flush=True)
+        print(f"[asym] round {round_idx}: AND={len(cur_and)} (new_and={len(and_to_eval)}) -> OR={len(or_res)} "
+              f"(reused={or_reused}, new={len(or_res)-or_reused}, total={len(all_entries)}, q={len(and_queue)})",
+              flush=True)
         for ck, (cr, cc, ev, flags, moves, mv) in or_res.items():
+            if ck in excluded_keys:
+                continue
             all_entries[ck] = (ck, cr, cc, flags, len(moves), ev)
             or_evaluated.add(ck)
             if not (flags & FLAG_PROVEN_WIN) and len(moves) + 1 < args.max_ply:
@@ -588,15 +629,21 @@ def main():
                         break
                     pos.play(r, c)
                 if ok and pos.result == "ongoing":
-                    for our_parity in next_or_parity.get(ck, ()):
-                        push_and(our_parity, child_and, abs(ev))
+                    for our_parity, c_cost in next_or_meta.get(ck, {}).items():
+                        push_and(our_parity, child_and, abs(ev), c_cost)
 
         # Checkpoint after each round
         write_gbook(all_entries, args.out, args.max_ply)
 
+    # Strict final zero-leakage assertion
+    leaks = sum(1 for k in all_entries if k in excluded_keys)
+    if leaks > 0:
+        raise RuntimeError(f"Zero-leakage assertion failed: {leaks} eval keys found in output book!")
+
     count, nbytes = write_gbook(all_entries, args.out, args.max_ply)
     dt = time.time() - t0
-    print(json.dumps({"entries": count, "bytes": nbytes, "max_ply": args.max_ply, "seconds": round(dt, 1)}), flush=True)
+    print(json.dumps({"entries": count, "bytes": nbytes, "max_ply": args.max_ply,
+                      "eval_leaks": leaks, "seconds": round(dt, 1)}), flush=True)
 
 
 if __name__ == "__main__":

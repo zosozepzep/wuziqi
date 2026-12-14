@@ -408,3 +408,22 @@ v0.5.3 已于 2026-12-06 冻结：窗口式走法排序、成四着法免截断�
 - 在目标笔记本（i9-14900HX / Core Ultra 9）上实测 `build-avxvnni-pgo` 的 **4 / 6 / 8 线程** + **64 / 256MB TT** 扩展曲线，锁定正式比赛默认线程数与硬超时安全时间预算（如 3000ms 赛制下 `--time-ms 2750`）。
 - 明确严禁回滚/盲目投入方向：不强扩 256 维吃 NPS 税；不重踩已被 4,500+ 局 SPRT 证伪的传统搜索启发式；在“单步固定 3s 限时（余时不累积）”赛制下不做收益极低的动态省时管理。
 
+### 12.8 Stage 21 落地：二轮 Multi-PV 5 蒸馏、M1 291k 靶向扩容与 `external_book` 亚微秒加速（2026-12-14）
+
+- **路线 A 数据与训练消融（706.9 万语料 / 138.6 万严格 MPV 5，推理结构 0 改动）**：
+  - 升级 `training/gen_midgame_starts.py`（支持 40% `Stage 20` 8k vs `Rapfi` 4k 交叉实战分叉 + 濒崩临界点回溯快照 + 15s 管道读超时保护）、`training/gen_hq_openings.py`（15s 管道读超时保护）、`training/dataset.py`（`--max-mate-tail`、`--exclude-npz` 跨 8 历史库棋面精确去重、`--exclude-eval-json` 早盘转手 D4 拦截）与编排脚本 `training/run_stage21_route_a.py`；
+  - 新增 **100,012 局** 16 进程 `avx512vnni` Rapfi Multi-PV 5 对局（`60,012` 局中后盘分叉 @28k + `40,000` 局平衡局 @24k），通过开局层（`AUDIT-A`，`100,012` 起点）与棋面层（`AUDIT-B`，`128,161` 早盘棋面）双层 **0 泄露审计**；
+  - **三版严格对照消融揭示核心分布律**：
+    - `v1`（去 `gen0` + `--max-mate-tail 3` + 强正则）：纯平衡 200 局 SPRT `94-106 (-20.9 Elo)`，定位出 `MATE (>=20000)` 倒退 `+0.0067`、`mean|logit| -11%` 及执黑失分（`45/100`）；
+    - `v2`（去 `gen0` + 全尾步）：纯平衡 200 局 SPRT `90-110 (-34.9 Elo)`，进一步锁定移出 `gen0` 后合池 P0/P1 黑胜率跌至 `46.8%/46.5%`、导致黑棋早盘锐度与先手信心流失（黑 `42/100`）；
+    - **`v3`（晋级正式版，严格超集保留 `gen0` + `stage21_mpv_mid` 630k + `stage21_mpv_bal_full` 1,220k = `7,069,286` 条，严格 MPV 5 达 `1,386,091` 条 / `19.6%` = 2.88×，`mate=47.6%`，`P0 B=51.0% / P1 B=49.8%`）**：全 4 组验证集全面超越 Stage 20（`OLD_VAL -0.00506`、`S20_MID -0.01227`、`S20_BAL P0_BLACK -0.00970 / agr +0.81%`、`S21_MID -0.04001 / agr +1.56%`），200 局纯平衡 `v07+v08` 250ms 1t 纯权重五项式 SPRT 录得 **`115-85（57.5%，+52.5 ± 41.4 Elo，95% CI [+11.1, +93.9]，WW=26 / WL=63 / LL=11，黑 52/100，白 63/100，LLR=+1.963，0 错误）`**。
+- **路线 B 靶向修库、M1 Drop-out 扩容与 `external_book.c` 大容量加速**：
+  - 新增 `training/repair_book.py` 并升级 `training/build_asym_book.py`（适配 `Mix192 / hidden=1024`、清洗 12,905 条旧 C 库 `ply=0` 残余与 37 条旧重叠、升级 Drop-out Expansion 累计路径代价优先队列、`eval_leaks=0` 强校验），在 RTX 5070 精训期间以 12 进程异构并行完成 250k 节点靶向回溯修库（覆写 20 个入坑点）+ 24 轮 `wide` 宽度扩容至 `max_ply=24`，产出 **`data/books/renju-asym-s21-m1-350k.gbook`（`291,670` 条，4.67 MB，`eval_leaks=0`，较原有效条目 2.12×）**；
+  - 优化 `src/ai/external_book.c`（16-bit 前缀桶索引 `ext_buckets[65537]` + 静态 D4/SplitMix64 预计算表 + 稀疏单遍扫描 + 16 KB 流式分块加载），50 万~100 万级大容量下仍保持亚微秒查表与 `26/26` bit-exact 命中；新增 `tests/test_book_tools.py`（4/4 OK）。
+- **三轨 PGO 晋级与满血弈心 2017 全项实战验收（全 202 局 0 超时 / 0 `protocol_error`）**：
+  - 导出 `training/weights/mix192-p4-stage21.npz` → `src/ai/nn_weights.c` 并更新 `CMakeLists.txt`，三轨 PGO 全部通过 **22/22 `ctest` + 300/300 bit-exact `nn_parity`**，零警告零掉速（500ms 4t：`build-avx512-pgo = 1,745.3k NPS`、`build-avxvnni-pgo = 1,486.0k NPS`、`build-avx2-pgo = 1,370.0k NPS`）；
+  - **52 局 `renju-26` + 291k 新修扩容库**（`yixin-max-renju26-stage21-m1-291k`，1s 4t）：**`39-13（75.0%，95% CI [65.4%, 84.6%]，+191 Elo，WW=13 / WL=13 / LL=0 全程零双杀）`**，执黑 **`23/26（88.5%）`**、执白 `16/26`，**耗时中位数骤降至 `2.30 ms`**，搜索均深 `11.82` / **`1,637.6k NPS`**；
+  - **100 局 1s 脱库 `course-balanced-v08`**（`yixin-max-balanced-v08-stage21-1s`，1s 4t）：**`63-37（63.0%，95% CI [55.0%, 71.0%]，+92 Elo，WW=17 / WL=29 / LL=4）`**，执黑 **`35/50（70.0%）`**、执白 `28/50`，双败较 Stage 20 再降（`6 → 4`），均深 `13.12` / `sel 34.87` / **`1,602.8k NPS`**；
+  - **50 局 3s 脱库 `course-balanced-v08`**（`yixin-max-balanced-v08-stage21-3s`，3s 4t）：**`30-20（60.0%，95% CI [50.0%, 72.0%]，+70 Elo，WW=7 / WL=16 / LL=2）`**，执黑 `14/25`、执白 **`16/25（64.0%）`**，均深 `14.87` / `sel 37.92` / **`1,583.3k NPS`**。
+
+

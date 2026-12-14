@@ -159,6 +159,29 @@ class Building(unittest.TestCase):
             self.assertEqual(int(data["result"][0]), dataset.to_move_wins(first))
             self.assertEqual(int(data["move"][0]), first.move[0] * 15 + first.move[1])
 
+    def test_max_mate_tail_and_exclude_npz_and_eval_leak(self):
+        with tempfile.TemporaryDirectory() as folder:
+            full_path = os.path.join(folder, "full.npz")
+            capped_path = os.path.join(folder, "capped.npz")
+            s_full = dataset.build([SAMPLE], full_path, val_fraction=0.2, seed=3)
+            s_cap = dataset.build([SAMPLE], capped_path, val_fraction=0.2, seed=3, max_mate_tail=2)
+            self.assertGreater(s_cap["mate_tail_skipped"], 0)
+            self.assertEqual(s_cap["samples"] + s_cap["mate_tail_skipped"], s_full["samples"])
+
+            # Excluding full_path removes all duplicate positions from a second build.
+            with self.assertRaises(ValueError):
+                dataset.build([SAMPLE], os.path.join(folder, "empty.npz"), exclude_npzs=[full_path])
+
+            # Excluding an eval opening D4 family (rotation/reflection of H8I9H10) blocks that game.
+            eval_json = os.path.join(folder, "eval.json")
+            # H8=(7,7), I9=(8,8), H10=(9,7) mirrored horizontally -> (7,7), (8,6), (9,7)
+            with open(eval_json, "w", encoding="utf-8") as f:
+                json.dump({"openings": [{"moves": [[7, 7], [8, 6], [9, 7]]}]}, f)
+            leak_path = os.path.join(folder, "noleak.npz")
+            s_leak = dataset.build([SAMPLE], leak_path, exclude_eval_jsons=[eval_json])
+            self.assertGreaterEqual(s_leak["rejected_games"].get("eval_d4_leak", 0), 1)
+            self.assertLess(s_leak["games"], s_full["games"])
+
 
 if __name__ == "__main__":
     unittest.main()

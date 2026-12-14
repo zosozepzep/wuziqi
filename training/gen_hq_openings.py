@@ -43,13 +43,33 @@ def parse_black_eval(text, stones):
 
 
 class PersistentRapfi:
-    """One persistent Rapfi Gomocup worker evaluating positions over stdin/stdout."""
+    """One persistent Rapfi Gomocup worker evaluating positions over stdin/stdout (timeout-safe)."""
 
-    def __init__(self, engine, nodes):
+    def __init__(self, engine, nodes, timeout_s=15.0):
         self.engine = str(engine)
         self.nodes = int(nodes)
+        self.timeout_s = float(timeout_s)
         self.proc = None
+        self._q = None
         self._start()
+
+    def _reader(self, proc, q):
+        try:
+            for line in proc.stdout:
+                q.put(line)
+        except Exception:
+            pass
+        finally:
+            q.put(None)
+
+    def _readline(self, deadline):
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError("Rapfi stdout timed out")
+        try:
+            return self._q.get(timeout=rem)
+        except queue.Empty:
+            raise TimeoutError("Rapfi stdout timed out")
 
     def _start(self):
         self.close()
@@ -62,12 +82,15 @@ class PersistentRapfi:
             text=True,
             bufsize=1,
         )
+        self._q = queue.Queue()
+        threading.Thread(target=self._reader, args=(self.proc, self._q), daemon=True).start()
         self._send(f"START 15\nINFO rule 4\nINFO thread_num 1\nINFO max_memory 33554432\n"
                    f"INFO max_node {self.nodes}\nINFO timeout_turn 10000\n"
                    f"INFO timeout_match 100000000\nINFO time_left 100000000\n")
+        deadline = time.monotonic() + self.timeout_s
         while True:
-            line = self.proc.stdout.readline()
-            if not line:
+            line = self._readline(deadline)
+            if line is None:
                 raise RuntimeError("Rapfi exited during START")
             if line.strip() == "OK":
                 break
@@ -85,9 +108,10 @@ class PersistentRapfi:
             lines.append("DONE")
             self._send("\n".join(lines) + "\n")
             last_eval = None
+            deadline = time.monotonic() + self.timeout_s
             while True:
-                line = self.proc.stdout.readline()
-                if not line:
+                line = self._readline(deadline)
+                if line is None:
                     self._start()
                     return None
                 s = line.strip()
@@ -97,7 +121,10 @@ class PersistentRapfi:
                 if MOVE_RE.match(s):
                     return parse_black_eval(last_eval, n) if last_eval is not None else None
         except Exception:
-            self._start()
+            try:
+                self._start()
+            except Exception:
+                pass
             return None
 
     def close(self):
