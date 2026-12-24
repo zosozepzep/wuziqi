@@ -61,8 +61,9 @@ def resolve_config(path):
 def command_for(config, key):
     if config["engines"][key].get("protocol") in ADAPTERS:
         return config["engines"][key]["resolved_command"]
+    cli_rules = "renju" if config["rules"] == "course2025" else config["rules"]
     command = config["engines"][key]["resolved_command"] + [
-        "--mode", "protocol", "--size", str(config["size"]), "--rules", config["rules"],
+        "--mode", "protocol", "--size", str(config["size"]), "--rules", cli_rules,
         "--time-ms", str(config["time_ms"]), "--depth", str(config.get("depth", 12)),
         "--nodes", str(config.get("nodes", 0))]
     if config["rules"] == "course2025":

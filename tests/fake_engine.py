@@ -13,7 +13,8 @@ parser.add_argument("--rules", default="freestyle")
 parser.add_argument("--center-first", type=int, default=1)
 parser.add_argument("--white-opening", default="any")
 args, _ = parser.parse_known_args()
-position = Position(args.size, args.rules, {"center_first": bool(args.center_first), "white_opening": args.white_opening} if args.rules == "course2025" else None)
+rule_name = "course2025" if args.rules == "renju" else args.rules
+position = Position(args.size, rule_name, {"center_first": bool(args.center_first), "white_opening": args.white_opening} if rule_name == "course2025" else None)
 for line in sys.stdin:
     fields = line.split()
     if not fields:

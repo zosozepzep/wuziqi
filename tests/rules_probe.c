@@ -1,6 +1,6 @@
 /* Batch rule-query bridge for differential tests; no search or adjudication
  * logic of its own. Input: side center white_open row col 225 cells (.XO). */
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -10,12 +10,12 @@ int main(void)
     char cells[226];
     int side, center, opening, row, col, count;
     while ((count = scanf("%d %d %d %d %d %225s", &side, &center, &opening, &row, &col, cells)) != EOF) {
-        CourseRuleConfig config;
+        RenjuRuleConfig config;
         RuleSet rules;
         Board board, before;
         Move move;
         int i, playable, legal, winning, candidate;
-        CourseFoul foul;
+        RenjuFoul foul;
         GameResult result;
         if (count != 6 || strlen(cells) != 225 || side < 1 || side > 2 || center < 0 || center > 1 || opening < 0 || opening > 2) return 2;
         move.row = row;
@@ -23,7 +23,7 @@ int main(void)
         config.center_first = center;
         config.white_opening = (WhiteOpening)opening;
         config.plain_draw = 1; /* The Python oracle keeps reporting a plain draw. */
-        rules = rules_course2025(&config);
+        rules = rules_renju(&config);
         board_init(&board, 15);
         for (i = 0; i < 225; ++i) {
             Move at = {i / 15, i % 15};
@@ -38,7 +38,7 @@ int main(void)
         if (memcmp(&board, &before, sizeof(board))) return 3;
         if (!board_place(&board, move, (Stone)side)) return 2;
         before = board;
-        foul = course_foul_after_move(&board, move);
+        foul = renju_foul_after_move(&board, move);
         result = rules_after_move(&rules, &board, move);
         if (memcmp(&board, &before, sizeof(board))) return 3;
         printf("{\"playable\":%d,\"legal\":%d,\"foul\":\"%s\",\"result\":\"%s\",\"winning\":%d,\"candidate\":%d}\n",

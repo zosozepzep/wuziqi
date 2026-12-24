@@ -1,6 +1,8 @@
+/* 对局状态机实现：维护轮次、落子记录、胜负锁定与任意步悔棋。 */
 #include "gomoku/game.h"
 #include <string.h>
 
+/* 初始化对局，黑棋先手 */
 int game_init(Game *game, int size, const RuleSet *rules)
 {
     if (!game || !rules_valid(rules) || size < GOMOKU_MIN_SIZE || size > GOMOKU_MAX_SIZE)
@@ -13,6 +15,7 @@ int game_init(Game *game, int size, const RuleSet *rules)
     return 1;
 }
 
+/* 执行一手落子：通过 is_playable 校验后落盘、记入历史并更新终局状态 */
 PlayStatus game_play(Game *game, Move move)
 {
     if (game->result != GAME_ONGOING) return PLAY_GAME_OVER;
@@ -24,6 +27,7 @@ PlayStatus game_play(Game *game, Move move)
     return PLAY_OK;
 }
 
+/* 撤销最近一手落子，恢复执棋方并将对局重新置为进行中 */
 int game_undo(Game *game)
 {
     Move move;

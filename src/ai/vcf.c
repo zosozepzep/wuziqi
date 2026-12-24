@@ -1,3 +1,4 @@
+/* 连续冲四算杀（VCF）模块：包含根节点完整证明版与供主搜索叶节点调用的轻量快速版。 */
 #include "search_internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@ typedef struct {
     uint64_t nodes, node_cap, started, time_cap;
 } VcfSearch;
 
+/* 返回 VCF 求解结果的字符串名称 */
 const char *vcf_status_name(VcfStatus status)
 {
     switch (status) {
@@ -20,6 +22,7 @@ const char *vcf_status_name(VcfStatus status)
     }
 }
 
+/* 检查全局搜索预算或 VCF 局部时间预算是否已耗尽 */
 static int limited(VcfSearch *search)
 {
     const SearchLimits *limits = search->budget->limits;
@@ -27,6 +30,7 @@ static int limited(VcfSearch *search)
     return search->time_cap && limits->now_ms(limits->clock_context) - search->started >= search->time_cap;
 }
 
+/* 按静态排序分降序排列冲四进攻候选，分值相同时按坐标保证确定性 */
 static int attack_order(const void *left, const void *right)
 {
     const Attack *a = (const Attack *)left, *b = (const Attack *)right;
@@ -35,14 +39,13 @@ static int attack_order(const void *left, const void *right)
     return (a->move.col > b->move.col) - (a->move.col < b->move.col);
 }
 
+/* 选择防守方的代表性合法应手，保证主变线路中每一步均符合规则（不把黑子落入禁点） */
 static Move representative_defense(SearchPosition *position, Stone side, const Move *wins, int count)
 {
     int i, row, col;
     for (i = 0; i < count; ++i)
         if (rules_is_legal(position->rules, &position->board, wins[i], side)) return wins[i];
-    /* If the forced block is forbidden, every legal defense leaves a win.
-     * Keep the PV legal by showing an actual alternative, never by placing
-     * the black stone on the forbidden point. */
+    /* 若唯一的挡四点对黑方构成禁手，则任选一手其他合法应手以展示白方必成五的合法主线 */
     for (row = 0; row < position->board.size; ++row)
         for (col = 0; col < position->board.size; ++col) {
             Move move = {row, col};
@@ -51,6 +54,7 @@ static Move representative_defense(SearchPosition *position, Stone side, const M
     return move_none();
 }
 
+/* 递归连续冲四求解：优先检查一步胜与对手反击，仅在制造新胜点且对手无即时反杀时继续延伸 */
 static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proof)
 {
     SearchPosition *position = search->position;
@@ -96,13 +100,11 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
         counters = position_wins(position, stone_other(side), enemy);
         threats = position_wins(position, side, wins);
         if (!counters && threats) {
-            /* One winning point forces a legal block. Multiple points, or a
-             * forbidden block, leave a win after every legal defense. This
-             * deduction requires the stable-winning-point rule contract. */
+            /* 单个胜点迫使对手唯一合法堵四；多个胜点或堵点为禁手则无论对手如何合法防守均必败。
+             * 该强制防守推导依赖规则声明的 RULES_STABLE_WIN_POINTS 契约。 */
             Move defense = representative_defense(position, stone_other(side), wins, threats);
             if (defense.row < 0) {
-                /* No legal defender move cannot be represented by this PV
-                 * format. Let ordinary search adjudicate the forced foul. */
+                /* 防守方无任何合法着法时无法用常规主线表示，返回 unknown 交由主搜索裁定 */
                 status = VCF_UNKNOWN;
             } else {
                 position_make_vct(position, defense, stone_other(side), &defense_undo);
@@ -126,6 +128,7 @@ static VcfStatus solve(VcfSearch *search, Stone side, int depth, VcfResult *proo
     return unknown ? VCF_UNKNOWN : VCF_NOT_FOUND;
 }
 
+/* 完整连续冲四求解入口 */
 void vcf_search(SearchPosition *position, Stone side, SearchBudget *budget,
                 int depth, uint64_t node_cap, uint64_t time_cap_ms, VcfResult *result)
 {
@@ -147,6 +150,7 @@ void vcf_search(SearchPosition *position, Stone side, SearchBudget *budget,
     if (result->status != VCF_WIN) result->length = 0;
 }
 
+/* 轻量快速 VCF 上下文：附带 64 槽位失败局面小哈希表以避免重复试探 */
 typedef struct {
     SearchPosition *position;
     SearchBudget *budget;
@@ -154,6 +158,7 @@ typedef struct {
     uint64_t failed_keys[64];
 } QuickVcf;
 
+/* 供 Alpha-Beta 叶节点调用的轻量连续冲四递归求解（跳过神经网络特征累加更新） */
 static int quick_vcf_solve(QuickVcf *qv, Stone side, int depth, int is_root,
                            Move *out_move, int *out_length)
 {
@@ -189,7 +194,7 @@ static int quick_vcf_solve(QuickVcf *qv, Stone side, int depth, int is_root,
             attacks[count++] = m;
         }
     } else if (pos->use_nn && pos->incremental) {
-        /* 全程用 O(1) nn_cell_flags + 5x5 neighbors 瞬间筛出所有冲四点，并优先活四/双四。 */
+        /* 借助 O(1) 线型威胁标志 nn_cell_flags 与 5x5 邻域快速筛出全部冲四候选，并优先活四/双四 */
         unsigned four_bit = (side == STONE_BLACK) ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
         int priority_end = 0;
         for (row = 0; row < size; ++row) {
@@ -262,6 +267,7 @@ static int quick_vcf_solve(QuickVcf *qv, Stone side, int depth, int is_root,
     return 0;
 }
 
+/* 主搜索内部快速 VCF 入口：将消耗节点计入总 VCF 统计 */
 int vcf_quick_win(SearchPosition *position, Stone side, SearchBudget *budget,
                   int max_depth, int node_cap, Move *out_move, int *out_length)
 {

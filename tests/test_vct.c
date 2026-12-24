@@ -1,7 +1,7 @@
 /* Forcing search with fours and open threes. */
 #include "gomoku/ai.h"
 #include "gomoku/line_rules.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "search_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,8 +169,8 @@ static void test_defender_counter_threats(void)
 
 static void test_forbidden_double_three(void)
 {
-    CourseRuleConfig config = {1, WHITE_OPEN_ANY, 0};
-    RuleSet course = rules_course2025(&config);
+    RenjuRuleConfig config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet course = rules_renju(&config);
     Placed stones[8];
     Board board;
     int i;

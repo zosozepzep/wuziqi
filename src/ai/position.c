@@ -1,6 +1,8 @@
+/* 搜索局面增量状态管理：维护 Zobrist 哈希、5x5 邻域、局部一步胜点缓存与延迟 NN 同步。 */
 #include "position.h"
 #include <string.h>
 
+/* SplitMix64 哈希混淆函数，为棋盘尺寸、落点与执棋方生成均匀分布的 64 位键值 */
 static uint64_t mix(uint64_t value)
 {
     value += UINT64_C(0x9e3779b97f4a7c15);
@@ -15,6 +17,7 @@ static uint64_t stone_key(Move move, Stone side)
     return mix((uint64_t)offset(move) * UINT64_C(2) + (uint64_t)side + UINT64_C(0x57355a51));
 }
 
+/* 计算整盘棋面的完整 Zobrist 哈希（不含当前执棋方） */
 uint64_t position_full_hash(const Board *board)
 {
     uint64_t hash = mix((uint64_t)board->size);
@@ -28,16 +31,19 @@ uint64_t position_full_hash(const Board *board)
     return hash;
 }
 
+/* 返回包含执棋方信息的局面置换表键值 */
 uint64_t position_key(const SearchPosition *position, Stone side)
 {
     return position->hash ^ mix(UINT64_C(0xb1ac0000) + (uint64_t)side);
 }
 
+/* 以 O(1) 复杂度推算落子后的局面哈希键，无需实际修改棋盘 */
 uint64_t position_after_move_key(const SearchPosition *position, Move move, Stone moved_side, Stone next_side)
 {
     return position->hash ^ stone_key(move, moved_side) ^ mix(UINT64_C(0xb1ac0000) + (uint64_t)next_side);
 }
 
+/* 计算格点沿指定方向（横、竖、主斜、副斜）对应的直线编号 */
 int position_line_index(const Board *board, Move move, int direction)
 {
     if (direction == 0) return move.row;
@@ -48,6 +54,7 @@ int position_line_index(const Board *board, Move move, int direction)
 
 static const int pos_dir[4][2] = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
 
+/* 更新落点周围 5x5 邻域（切比雪夫距离 <= 2）的相邻棋子计数 */
 static void neighbors_change_narrow(SearchPosition *position, Move move, int delta)
 {
     int size = position->board.size;
@@ -70,6 +77,7 @@ static void neighbors_change(SearchPosition *position, Move move, int delta)
     neighbors_change_narrow(position, move, delta);
 }
 
+/* 查询指定空位是否为 side 的合法一步胜点（优先走规则提供的快速胜点回调） */
 static int wins_at(SearchPosition *position, Move move, Stone side)
 {
     GameResult result;
@@ -86,6 +94,7 @@ static int wins_at(SearchPosition *position, Move move, Stone side)
     return result_winner(result) == side;
 }
 
+/* 更新单个空位对指定颜色的一步胜缓存；启用 NN 时先用 O(1) 标志位预筛，跳过非成五点 */
 static void update_threat_color(SearchPosition *position, Move move, int color, PositionUndo *undo, int use_nn_filter)
 {
     int index = offset(move);
@@ -116,6 +125,7 @@ static void update_threat(SearchPosition *position, Move move)
     update_threat_color(position, move, 1, NULL, 0);
 }
 
+/* 落子后仅更新落点本身与四条直线上距其 +-5 格内的空位一步胜状态，并记录变更以便回溯 */
 static void update_wins_after_place(SearchPosition *position, Move move, Stone side,
                                     PositionUndo *undo, int use_nn_filter)
 {
@@ -123,7 +133,7 @@ static void update_wins_after_place(SearchPosition *position, Move move, Stone s
     int move_idx = offset(move);
     int color = side - 1;
     int direction;
-    /* Placed cell is no longer empty: clear any cached win for either color. */
+    /* 刚落子的格点不再为空，清除其原有的黑白一步胜缓存 */
     if (position->wins[0][move_idx]) {
         position->wins[0][move_idx] = 0;
         --position->win_count[0];
@@ -134,7 +144,7 @@ static void update_wins_after_place(SearchPosition *position, Move move, Stone s
         --position->win_count[1];
         undo->win_changes[undo->win_change_count++] = (unsigned short)((1u << 9) | (unsigned)move_idx);
     }
-    /* Only empty cells within +-5 along the four lines can change win status for `side`. */
+    /* 仅有四条直线 +-5 格内的空位可能因本次落子改变该方的一步胜状态 */
     for (direction = 0; direction < 4; ++direction) {
         int dr = pos_dir[direction][0];
         int dc = pos_dir[direction][1];
@@ -154,6 +164,7 @@ static void update_wins_after_place(SearchPosition *position, Move move, Stone s
     }
 }
 
+/* 初始化搜索局面：拷贝棋盘、计算初始哈希，并按增量开关预填充直线分、邻域与胜点缓存 */
 void position_init(SearchPosition *position, const Board *board, const RuleSet *rules,
                    const EvaluationWeights *weights, int incremental, int fast_threats, SearchResult *stats)
 {
@@ -188,6 +199,7 @@ void position_init(SearchPosition *position, const Board *board, const RuleSet *
         }
 }
 
+/* 将延迟队列中积累的落子/提子操作按序刷入 192 维神经网络特征累加器 */
 static void position_sync_nn(SearchPosition *position)
 {
     int i, count = position->nn_pending_count;
@@ -198,6 +210,7 @@ static void position_sync_nn(SearchPosition *position)
     position->nn.move_count = position->board.move_count;
 }
 
+/* 将单步棋子变化压入延迟 NN 队列；若与栈顶互为逆操作则 O(1) 直接抵消，免除无效特征计算 */
 static void position_nn_queue(SearchPosition *position, Move move, Stone stone, Stone prev_stone)
 {
     int n = position->nn_pending_count;
@@ -219,6 +232,7 @@ static void position_nn_queue(SearchPosition *position, Move move, Stone stone, 
     position->nn_pending_count = n + 1;
 }
 
+/* 启用内置量化神经网络并初始化全盘特征状态 */
 void position_enable_nn(SearchPosition *position)
 {
     position->use_nn = 1;
@@ -226,6 +240,7 @@ void position_enable_nn(SearchPosition *position)
     nn_init(&position->nn, &position->board);
 }
 
+/* 常规搜索落子：更新棋盘、哈希、原始线型编码、延迟 NN 队列、邻域、经典直线分及一步胜缓存 */
 void position_make(SearchPosition *position, Move move, Stone side, PositionUndo *undo)
 {
     int direction;
@@ -260,6 +275,7 @@ void position_make(SearchPosition *position, Move move, Stone side, PositionUndo
     if (position->cache_wins) update_wins_after_place(position, move, side, undo, position->use_nn);
 }
 
+/* 常规搜索撤销：按逆序无损恢复棋盘、哈希、延迟 NN 队列、邻域及一步胜缓存 */
 void position_unmake(SearchPosition *position, const PositionUndo *undo)
 {
     int i;
@@ -288,6 +304,7 @@ void position_unmake(SearchPosition *position, const PositionUndo *undo)
     }
 }
 
+/* 轻量 VCF 专用落子与撤销（仅维护棋盘、哈希与一步胜缓存） */
 void position_make_vcf(SearchPosition *position, Move move, Stone side, PositionUndo *undo)
 {
     undo->move = move;
@@ -315,6 +332,7 @@ void position_unmake_vcf(SearchPosition *position, const PositionUndo *undo)
     }
 }
 
+/* VCT 专用快速落子与撤销（同步维护原始线型编码与 5x5 邻域，跳过高维特征累加） */
 void position_make_vct(SearchPosition *position, Move move, Stone side, PositionUndo *undo)
 {
     undo->move = move;
@@ -335,6 +353,7 @@ void position_unmake_vct(SearchPosition *position, const PositionUndo *undo)
     if (position->incremental) neighbors_change_narrow(position, undo->move, -1);
 }
 
+/* 枚举指定方全部一步胜点：启用胜点缓存时直接按计数提前结束扫描 */
 int position_wins(SearchPosition *position, Stone side, Move *moves)
 {
     int row, col, count = 0;
@@ -365,6 +384,7 @@ int position_wins(SearchPosition *position, Stone side, Move *moves)
     return count;
 }
 
+/* 判断空位是否位于任意已有棋子的 5x5 邻域内（空盘时仅返回天元） */
 int position_nearby(const SearchPosition *position, Move move)
 {
     int dr, dc;
@@ -379,6 +399,7 @@ int position_nearby(const SearchPosition *position, Move move)
     return 0;
 }
 
+/* 根节点扩展邻域判断：覆盖 7x7 范围及四方向距棋子 4 格内的潜在连线点 */
 int position_nearby_wide(const SearchPosition *position, Move move)
 {
     int dr, dc, d;
@@ -401,6 +422,7 @@ int position_nearby_wide(const SearchPosition *position, Move move)
     return 0;
 }
 
+/* 计算当前局面的静态评估分：使用 NN 时先按需刷入延迟队列，再执行神经网络前向推理 */
 int position_evaluate(SearchPosition *position, Stone side)
 {
     int score;
@@ -414,6 +436,7 @@ int position_evaluate(SearchPosition *position, Stone side)
     return score > 1000000 ? 1000000 : score < -1000000 ? -1000000 : score;
 }
 
+/* 计算候选着法的静态排序分（NN 模式触发延迟同步并调用含空间卷积的策略头） */
 int position_move_order(SearchPosition *position, Move move, Stone side)
 {
     if (position->use_nn) {
@@ -425,6 +448,7 @@ int position_move_order(SearchPosition *position, Move move, Stone side)
         evaluate_move_order(&position->board, move, side, &position->weights);
 }
 
+/* 供 VCT/VCF 使用的轻量静态排序分（NN 模式仅查线性先验表，不触发特征累加同步） */
 int position_move_order_fast(const SearchPosition *position, Move move, Stone side)
 {
     if (position->use_nn) return nn_policy_linear(&position->nn, move, side);

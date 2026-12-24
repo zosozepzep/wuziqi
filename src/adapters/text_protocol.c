@@ -1,7 +1,9 @@
+/* 行文本协议适配器：面向外部评测与自动对弈脚本，按单行命令交互并即时刷新输出。 */
 #include "common.h"
 #include <inttypes.h>
 #include <string.h>
 
+/* 以纯文本网格格式输出当前棋盘状态 */
 static void show_position(const Game *game, FILE *output)
 {
     int row, col;
@@ -16,6 +18,7 @@ static void show_position(const Game *game, FILE *output)
     fprintf(output, "END\n");
 }
 
+/* 协议主循环：响应 new/play/genmove/analyze/vcf/undo/status/show/info/stats/quit 命令 */
 int text_protocol_run(Game *game, const SearchLimits *limits,
                       FILE *input, FILE *output, FILE *diagnostics)
 {

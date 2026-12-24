@@ -4,7 +4,7 @@
  * course rules; the side to move attacks).
  * Output per line: status nodes length ms */
 #include "gomoku/ai.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "gomoku/platform_clock.h"
 #include "search_internal.h"
 #include <inttypes.h>
@@ -14,8 +14,8 @@
 
 int main(int argc, char **argv)
 {
-    CourseRuleConfig config = {1, WHITE_OPEN_ANY, 0};
-    RuleSet rules = rules_course2025(&config);
+    RenjuRuleConfig config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet rules = rules_renju(&config);
     EvaluationWeights weights = evaluation_default_weights();
     int depth, count;
     uint64_t cap;

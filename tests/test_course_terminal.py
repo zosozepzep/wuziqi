@@ -1,7 +1,9 @@
-"""Historical course UI and protocol boundary regressions."""
+"""Course terminal UI and protocol boundary regressions."""
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 EXECUTABLE = sys.argv.pop(1)
@@ -15,9 +17,9 @@ def run(commands, *options):
 
 class CourseTerminalTests(unittest.TestCase):
     def test_course_vcf_is_opt_in(self):
-        result = run("vcf\nquit\n", "--mode", "protocol", "--rules", "course2025")
+        result = run("vcf\nquit\n", "--mode", "protocol", "--rules", "renju")
         self.assertIn("VCF disabled nodes=0 length=0", result.stdout)
-        enabled = run("vcf\nquit\n", "--mode", "protocol", "--rules", "course2025", "--vcf-depth", "1")
+        enabled = run("vcf\nquit\n", "--mode", "protocol", "--rules", "renju", "--vcf-depth", "1")
         self.assertNotIn("VCF disabled", enabled.stdout)
         self.assertNotIn("VCF unsupported", enabled.stdout)
 
@@ -147,7 +149,7 @@ class CourseTerminalTests(unittest.TestCase):
     def test_protocol_keeps_numeric_coordinates_and_adjudicates_foul(self):
         commands = "play 8 7\nplay 1 1\nplay 8 9\nplay 1 3\nplay 7 8\nplay 1 5\nplay 9 8\nplay 1 7\nplay 8 8\n"
         result = run(commands + "vcf\nanalyze\ngenmove\nundo\nstatus\nquit\n", "--mode", "protocol",
-                     "--rules", "course2025", "--center-first", "0")
+                     "--rules", "renju", "--center-first", "0")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[-7:], ["OK black 8 8 white_win", "ERROR game_over",
                          "ERROR game_over", "ERROR game_over", "OK undo", "STATUS black ongoing 8", "BYE"])
@@ -159,6 +161,52 @@ class CourseTerminalTests(unittest.TestCase):
             result = run("quit\n", *options)
             self.assertEqual(result.returncode, 2, options)
             self.assertEqual(result.stdout, "")
+
+    def test_save_load_and_replay_workflow(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            record_path = os.path.join(tmpdir, "sample.gmk")
+            # Play a 5-move sequence in pvp, save, replay current game, and verify exit preserves board.
+            cmds = (
+                f"H8\nI9\nH9\nI8\nH10\nsave {record_path}\n"
+                "replay\nnext\nnext\nlist\ngoto 5\nprev\nstart\nend\nexit\nquit\n"
+            )
+            result = run(cmds, "--mode", "pvp")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"Saved 5 move(s) to {record_path}.", result.stdout)
+            self.assertIn("Entering replay (current game, 5 move(s)).", result.stdout)
+            self.assertIn("Replay: step 2/5 | status=ongoing", result.stdout)
+            self.assertIn("*2.W:I9", result.stdout)
+            self.assertIn("Replay: step 5/5 | status=ongoing", result.stdout)
+            self.assertIn("Replay: step 4/5 | status=ongoing", result.stdout)
+            self.assertIn("Exited replay.", result.stdout)
+            self.assertTrue(os.path.exists(record_path))
+
+            # Load saved record into a fresh pvp session, continue playing, and replay from file directly.
+            cmds2 = (
+                f"load {record_path}\nI10\n"
+                f"replay {record_path}\nend\nq\nquit\n"
+            )
+            result2 = run(cmds2, "--mode", "pvp")
+            self.assertEqual(result2.returncode, 0, result2.stderr)
+            self.assertIn(f"Loaded 5 move(s) from {record_path}.", result2.stdout)
+            self.assertIn("Last move: white I10", result2.stdout)
+            self.assertIn(f"Entering replay ({record_path}, 5 move(s)).", result2.stdout)
+            self.assertIn("Last move: black H10", result2.stdout)
+
+    def test_save_and_replay_after_foul_end_and_error_handling(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            foul_path = os.path.join(tmpdir, "foul.gmk")
+            bad_path = os.path.join(tmpdir, "bad.gmk")
+            with open(bad_path, "w", encoding="utf-8") as fh:
+                fh.write("GOMOKU_RECORD 1\nSIZE 15\nRULES renju\nRESULT ongoing\nMOVES 1\nZ99\n")
+            moves = "G8\nA1\nI8\nC1\nH7\nE1\nH9\nG1\nH8\n"
+            result = run(moves + f"save {foul_path}\nreplay\nend\nq\nload {bad_path}\nquit\n",
+                         "--mode", "pvp", "--center-first", "0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Forbidden move. Black loses.", result.stdout)
+            self.assertIn(f"Saved 9 move(s) to {foul_path}.", result.stdout)
+            self.assertIn("Replay: step 9/9 | status=white_win", result.stdout)
+            self.assertIn("Invalid move coordinate at step 1", result.stdout)
 
 
 if __name__ == "__main__":

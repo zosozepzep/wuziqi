@@ -1,13 +1,11 @@
-/* Forcing search with fours and open threes (VCT) using DF-PN.
+/* 基于深度优先证明数搜索（DF-PN）的连续威胁算杀（VCT）模块。
  *
- * The attacker only plays moves after which it threatens to win: it has a
- * winning point (a four) or a move that makes two winning points (an open
- * three). The defender only answers with moves that can meet the threat, or
- * with fours of its own. A win is reported when every such answer loses.
+ * 进攻方仅选择制造直接威胁的着法：冲四（产生一步胜点）或活三（下一步可形成双胜点）；
+ * 防守方仅枚举能化解当前威胁的合法应手以及己方反冲四。当防守方所有合法应手均告负时，
+ * 判定进攻方存在强制取胜路线。
  *
- * DF-PN (Depth-First Proof-Number Search) prioritises branches with minimal
- * proof number (OR / attacker) and minimal disproof number (AND / defender),
- * sharing sub-positions in a reusable epoch-tagged transposition table. */
+ * DF-PN 在 OR（进攻）节点优先扩展证明数 pn 最小的分支，在 AND（防守）节点优先扩展
+ * 反证数 dn 最小的分支，并通过带代龄戳（epoch）的 19 位持久化置换表复用转置子局面。 */
 #include "search_internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +25,7 @@ typedef struct {
     signed char depth;
     unsigned char win_moves;
     unsigned char disproved_depth;
-    unsigned char flags; /* bit 0: has_proof (pn==0), bit 1: has_disproof (dn==0) */
+    unsigned char flags; /* bit 0：已证胜（pn==0），bit 1：已证否（dn==0） */
 } DfpnEntry;
 
 static DfpnEntry *dfpn_shared_table;
@@ -173,12 +171,9 @@ static void add_answer(const SearchPosition *position, Move move, unsigned char 
     answers[(*count)++] = move;
 }
 
-/* Compute the exact intersection of defence sets R_k = {m_k} U wins(m_k) over
- * all attacker moves m_k that create >= 2 winning points (open four / double four).
- * Any non-counter-four defence MUST lie in this intersection, otherwise the attacker
- * plays an unblocked m_k on the next turn for an immediate double-win threat.
- * Returns 0 when no such threat exists, or 1 when at least one threat exists (with
- * *count possibly 0 if two disjoint threats share no common blocking point). */
+/* 计算所有能形成活四/双四的进攻点 m_k 对应防守集合 R_k = {m_k} U wins(m_k) 的精确交集。
+ * 防守方若不反冲四，则其应手必须落在此交集内，否则进攻方下一手可直接制造不可解双胜点。
+ * 若当前无活四/双四威胁返回 0；存在威胁时返回 1（当两处不相交威胁无公共防点时 *count 为 0）。 */
 static int open_four_defenses(SearchPosition *position, Stone attacker,
                               unsigned char *listed, Move *answers, int *count,
                               Move *rep_move)
@@ -352,7 +347,7 @@ static void tt_write(Dfpn *search, uint64_t key, int depth,
             e->dn = 0;
         }
     } else {
-        /* Do not overwrite a proven/disproven flag for the same key. */
+        /* 不覆盖同键值下已经确定的证胜或证否结论 */
         if (e->depth <= depth || (!(e->flags & 3u))) {
             e->pn = pn;
             e->dn = dn;
@@ -362,10 +357,12 @@ static void tt_write(Dfpn *search, uint64_t key, int depth,
     }
 }
 
+/* DF-PN 进攻方（OR）节点扩展：只需找到任一合法冲四或活三分支证胜即可返回 */
 static void dfpn_or(Dfpn *search, Stone attacker, int depth, int ply,
                     uint32_t th_pn, uint32_t th_dn,
                     uint32_t *out_pn, uint32_t *out_dn, unsigned char *out_win_moves);
 
+/* DF-PN 防守方（AND）节点扩展：要求全部合法防守应手均被攻破方能证明进攻方必胜 */
 static void dfpn_and(Dfpn *search, Stone defender, int depth, int ply,
                      uint32_t th_pn, uint32_t th_dn,
                      uint32_t *out_pn, uint32_t *out_dn, unsigned char *out_win_moves)
@@ -418,7 +415,7 @@ static void dfpn_and(Dfpn *search, Stone defender, int depth, int ply,
             tt_write(search, key, depth, DFPN_INF, 0, 255, move_none());
             return;
         }
-        /* Defender counter-fours seize the initiative for one move. */
+        /* 允许防守方通过反冲四先手打断进攻节奏 */
         {
             int use_nn = position->use_nn;
             unsigned def_four_bit = defender == STONE_BLACK ? NN_FLAG_BLACK_FOUR : NN_FLAG_WHITE_FOUR;
@@ -452,8 +449,7 @@ static void dfpn_and(Dfpn *search, Stone defender, int depth, int ply,
     }
     if (!child_count) {
         if (!count) {
-            /* Disjoint double-threat (e.g. double open-three) with no legal counter-four:
-             * attacker is guaranteed an unblocked open-four on the next turn (needs depth >= 2). */
+            /* 存在不相交双威胁（如双活三）且防守方无合法反冲四时，进攻方下一手必得不可防活四 */
             if (depth < 2) {
                 *out_pn = DFPN_INF; *out_dn = 0; *out_win_moves = 255;
                 tt_write(search, key, depth, DFPN_INF, 0, 255, move_none());
@@ -476,7 +472,7 @@ static void dfpn_and(Dfpn *search, Stone defender, int depth, int ply,
     }
     if (child_count > 1) sort_children(children, child_count);
 
-    /* Initialise child (pn, dn) from TT in O(1) via incremental hash (no make/unmake). */
+    /* 借助 O(1) 增量后继哈希直接从置换表预取子节点的 (pn, dn)，避免无谓的落子与撤销 */
     for (i = 0; i < child_count; ++i) {
         uint64_t ckey = node_key_after(position, children[i].move, defender, attacker, 1);
         tt_read(search, ckey, depth - 1, &children[i].pn, &children[i].dn, &children[i].win_moves, NULL);
@@ -547,6 +543,7 @@ static void dfpn_and(Dfpn *search, Stone defender, int depth, int ply,
     }
 }
 
+/* DF-PN 进攻方（OR）节点扩展：只需找到任一合法冲四或活三分支证胜即可返回 */
 static void dfpn_or(Dfpn *search, Stone attacker, int depth, int ply,
                     uint32_t th_pn, uint32_t th_dn,
                     uint32_t *out_pn, uint32_t *out_dn, unsigned char *out_win_moves)
@@ -632,7 +629,7 @@ static void dfpn_or(Dfpn *search, Stone attacker, int depth, int ply,
         return;
     }
     if (child_count > 1) sort_children(children, child_count);
-    /* Answering a defender four is a forced reply, not a free attacking move. */
+    /* 被迫挡住防守方反冲四属于应手而非自由进攻步，不消耗进攻深度配额 */
     next_depth = enemy_count ? depth + 1 : depth;
 
     {
@@ -719,7 +716,7 @@ static void dfpn_or(Dfpn *search, Stone attacker, int depth, int ply,
     }
 }
 
-/* Reconstruct a legal representative forcing line ending in an attacker five. */
+/* 根据置换表记录回溯还原一条以进攻方成五结尾的合法代表性主线 */
 static int extract_pv(const Dfpn *search, Stone attacker, int depth, VcfResult *proof)
 {
     SearchPosition *position = search->position;
@@ -867,8 +864,7 @@ static void vct_search_impl(SearchPosition *position, Stone side, SearchBudget *
         search.table = dfpn_acquire_table(&search.epoch);
     }
 
-    /* Quick shallow pass finds shortest wins (depth 1..3) immediately and
-     * primes the shared TT before running full-depth DF-PN. */
+    /* 先由浅入深快速执行 1..3 层预搜，既能立即发现短杀棋又能预热置换表，随后执行全深度 DF-PN */
     {
         int pass;
         int shallow_max = depth < 3 ? depth : 3;

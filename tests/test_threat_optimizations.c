@@ -1,5 +1,5 @@
 #include "gomoku/ai.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "position.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,8 +29,8 @@ static void cache_make_unmake(void)
 {
     int region;
     for (region = 0; region < 3; ++region) {
-        CourseRuleConfig config = {1, (WhiteOpening)region, 0};
-        RuleSet rules = rules_course2025(&config);
+        RenjuRuleConfig config = {1, (WhiteOpening)region, 0};
+        RuleSet rules = rules_renju(&config);
         Board board;
         SearchPosition position;
         SearchResult stats = {0};
@@ -67,7 +67,7 @@ static void cache_make_unmake(void)
 static void same_search(void)
 {
     Board board;
-    RuleSet rules = rules_course2025(NULL);
+    RuleSet rules = rules_renju(NULL);
     SearchLimits limits = ai_default_limits();
     SearchResult slow, fast;
     int i;

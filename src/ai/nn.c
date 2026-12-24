@@ -1,3 +1,5 @@
+/* Mix192-P6-Pol4 量化线型增量神经网络（NNUE）推理实现：
+ * 支持 AVX-512 VNNI、256 位 AVX-VNNI、AVX2 及纯标量四档后端，整型算术与 Python 参考实现逐位一致。 */
 #include "nn.h"
 #include <string.h>
 #if defined(__AVX2__) || (defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512VNNI__))
@@ -27,7 +29,7 @@
 #define NN_OFF_BOARD 3
 #define NN_SCORE_LIMIT 1000000
 
-/* Fails to compile when the generated table and NN_PATTERNS disagree. */
+/* 编译期静态断言：确保导出权重表尺寸及通道对齐满足向量内核要求 */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(nn_canon) / sizeof(nn_canon[0]) == NN_PATTERNS, "nn_canon size mismatch");
 _Static_assert((NN_DIM % 64) == 0, "NN_DIM must be a multiple of 64");
@@ -46,7 +48,7 @@ static const int knight_off[8][2] = {
     {-2, -1}, {-2, 1}, {-1, -2}, {-1, 2}, {1, -2}, {1, 2}, {2, -1}, {2, 1}
 };
 
-/* Compact pattern id per raw index; -1 for patterns that cannot occur. */
+/* 原始 9 格四进制编码到规范线型下标（0..22142）的映射表；非法编码记为 -1 */
 static int16_t pattern_id[NN_RAW_COUNT];
 static unsigned char pattern_flags[NN_PATTERNS];
 static int pattern_ready, pattern_distinct, pattern_missing;
@@ -63,7 +65,7 @@ static int mirrored(int raw)
     return result;
 }
 
-/* The centre is on the board and off-board cells form a run at either end. */
+/* 校验 9 格编码是否合法：中心格必须在棋盘内，且越界格只能连续出现在窗口两端 */
 static int pattern_valid(int raw)
 {
     int index, seen = 0;
@@ -108,6 +110,7 @@ static int span_completion_points(const unsigned char cells[NN_SPAN], int side)
     return count;
 }
 
+/* 为单条规范 9 格空位线型预计算一步胜、冲四、活四、活三的 O(1) 位标志 */
 static unsigned char compute_canon_flags(int canon)
 {
     unsigned char cells[NN_SPAN];
@@ -138,6 +141,7 @@ static unsigned char compute_canon_flags(int canon)
     return flags;
 }
 
+/* 一次性初始化全部原始编码到规范 ID 的查找表与威胁标志表 */
 static void build_patterns(void)
 {
     int raw, idx;
@@ -172,6 +176,7 @@ static int cell_state(const Board *board, int row, int col)
     return (int)board->cells[row][col];
 }
 
+/* 逐点 Clipped-ReLU 激活：将 int16 特征和右移 3 位并截断至 [0, 127] */
 static int32_t point_relu(int32_t s)
 {
     return s <= 0 ? 0 : (s >= 127 * 8 ? 127 : (s >> 3));
@@ -206,8 +211,7 @@ static inline void update_cell_avx512(int16_t * restrict cs, uint8_t * restrict 
     }
 }
 
-/* Exact VPDPBUSD dot product for unsigned [0..127] activations x and int8 weights w.
- * n must be a multiple of 32 (64 / 96 / 128 / 256 / 384). */
+/* 使用 AVX-512 VPDPBUSD 指令计算无符号 [0..127] 激活向量与 int8 权重向量的精确点积 */
 static inline int32_t dot_u8_i8_avx512vnni(const int8_t * restrict w, const uint8_t * restrict x, int n)
 {
     __m512i acc = _mm512_setzero_si512();
@@ -227,8 +231,7 @@ static inline int32_t dot_u8_i8_avx512vnni(const int8_t * restrict w, const uint
     return _mm512_reduce_add_epi32(acc);
 }
 
-/* 4-row register-blocked VPDPBUSD matvec kernel: shares x loads across 4 weight rows
- * and hides 4-cycle vpdpbusd latency with 4 independent ZMM accumulators. */
+/* 4 路寄存器分块矩阵向量乘：4 行权重共用输入向量加载，用 4 个独立累加器掩盖指令延迟 */
 static inline void matvec4_u8_i8_avx512vnni(const int8_t * restrict w0, const int8_t * restrict w1,
                                             const int8_t * restrict w2, const int8_t * restrict w3,
                                             const uint8_t * restrict x, int n,
@@ -308,7 +311,7 @@ static inline void update_cell_avx2(int16_t * restrict cs, uint8_t * restrict ch
 }
 
 #if NN_USE_AVX_VNNI
-/* Exact 256-bit VEX VPDPBUSD dot product (Intel 12th-14th Gen / Core Ultra / Zen 5). */
+/* 256 位 VEX AVX-VNNI VPDPBUSD 精确点积（适配 Intel 12-14 代 / Core Ultra 等平台） */
 static inline int32_t dot_u8_i8_avxvnni(const int8_t * restrict w, const uint8_t * restrict x, int n)
 {
     __m256i acc = _mm256_setzero_si256();
@@ -425,11 +428,12 @@ void nn_init(NnState *state, const Board *board)
         }
 }
 
+/* 单步棋子变更的增量特征更新：沿 4 方向最多更新 33 个受影响交点并合并回全局累加器 */
 void nn_update_feat(NnState *state, Move move, int stone)
 {
     int direction, k, size = state->size;
     int center_idx = offset(move.row, move.col);
-    /* Max |acc_delta[k]| <= 33 * 127 = 4191 << 32767: accumulates all 33 cells in int16 SIMD registers. */
+    /* 至多 33 格的激活变化量绝对值之和不超过 33 * 127 = 4191，可在 int16 向量寄存器内无溢出合并 */
     NN_ALIGN64 int16_t acc_delta[NN_DIM];
     NN_ALIGN64 int32_t center_delta[NN_DIM];
     int center_changed = 0;
@@ -532,12 +536,14 @@ void nn_update_feat(NnState *state, Move move, int stone)
 #endif
 }
 
+/* 完整更新单个落点的原始编码与特征累加器 */
 void nn_update(NnState *state, const Board *board, Move move)
 {
     nn_update_raw(state, board, move);
     nn_update_feat(state, move, (int)board->cells[move.row][move.col]);
 }
 
+/* 仅更新受影响 9 格窗口的原始四进制编码（供 VCT/VCF 快速更新及延迟同步模式使用） */
 void nn_update_raw(NnState *state, const Board *board, Move move)
 {
     int direction, size = board->size;
@@ -558,6 +564,7 @@ void nn_update_raw(NnState *state, const Board *board, Move move)
     state->move_count = board->move_count;
 }
 
+/* 按棋局已走手数查表选择 6 阶段估值头索引（将开局、中盘与后盘满盘特征分阶段建模） */
 #if NN_VAL_PHASES == 6
 static int value_phase(int move_count)
 {
@@ -578,6 +585,7 @@ static int value_phase(int move_count)
 }
 #endif
 
+/* 按手数查表选择 4 阶段策略头索引 */
 #if defined(NN_POL_PHASES) && NN_POL_PHASES == 4
 static int policy_phase(int move_count)
 {
@@ -588,6 +596,7 @@ static int policy_phase(int move_count)
 }
 #endif
 
+/* 估值头前向传播：将 192 维累加器经双尺度缩放拼为 384 维输入，依次通过 384->128->64->1 三层 MLP */
 int nn_output(const NnState *state, Stone side)
 {
 #if NN_USE_AVX512_VNNI || NN_USE_AVX_VNNI
@@ -831,6 +840,7 @@ static int32_t ring_dot_scalar(const NnState *state, Move move, const int (*offs
 }
 #endif
 
+/* 策略头前向推理：汇总 4 方向线型先验与中心及 5x5 正交/斜向/马步对称环空间卷积输出 */
 int nn_policy(const NnState *state, Move move, Stone side)
 {
     int idx = offset(move.row, move.col);
@@ -918,6 +928,7 @@ int nn_policy(const NnState *state, Move move, Stone side)
     return (int)(lin * 4 + nl / 64);
 }
 
+/* 轻量级线性策略分：仅累加四方向线型先验权重，用于 VCT/VCF 排序 */
 int nn_policy_linear(const NnState *state, Move move, Stone side)
 {
     const int32_t *raw = state->raw[offset(move.row, move.col)];
@@ -926,6 +937,7 @@ int nn_policy_linear(const NnState *state, Move move, Stone side)
            (int)table[pattern_id[raw[2]]] + (int)table[pattern_id[raw[3]]];
 }
 
+/* 返回空位四方向预计算威胁标志位的按位或 */
 unsigned nn_cell_flags(const NnState *state, Move move)
 {
     const int32_t *raw = state->raw[offset(move.row, move.col)];
@@ -935,6 +947,7 @@ unsigned nn_cell_flags(const NnState *state, Move move)
            (unsigned)pattern_flags[pattern_id[raw[3]]];
 }
 
+/* 判断该空位落子后是否在单方向形成活四，或在至少两个方向同时形成冲四 */
 int nn_cell_has_two_four_points(const NnState *state, Move move, Stone side)
 {
     const int32_t *raw = state->raw[offset(move.row, move.col)];

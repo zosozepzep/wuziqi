@@ -1,6 +1,6 @@
 #include "gomoku/ai.h"
 #include "gomoku/line_rules.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "external_book.h"
 #include "position.h"
 #include "transposition.h"
@@ -300,8 +300,8 @@ static void test_vcf(void)
  * and forbidden points are still decided by the rules. */
 static void test_network_search(void)
 {
-    CourseRuleConfig config = {1, WHITE_OPEN_ANY, 0};
-    RuleSet course = rules_course2025(&config);
+    RenjuRuleConfig config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet course = rules_renju(&config);
     SearchLimits limits = ai_default_limits();
     SearchResult result, classic;
     SearchPosition position;
@@ -473,8 +473,8 @@ static void test_forcing_search_at_the_root(void)
 
 static void test_modern_search(void)
 {
-    CourseRuleConfig config = {1, WHITE_OPEN_ANY, 0};
-    RuleSet course = rules_course2025(&config);
+    RenjuRuleConfig config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet course = rules_renju(&config);
     SearchLimits limits = ai_default_limits();
     SearchResult r1, r2;
     Board board;
@@ -594,7 +594,7 @@ static void write_le64(unsigned char *p, uint64_t v)
 static void test_opening_book(void)
 {
     const char *tmp_path = "test_tmp_book.gbook";
-    RuleSet course = rules_course2025(NULL);
+    RuleSet course = rules_renju(NULL);
     Board b0, b1, b2;
     Move m1, m2;
     struct { uint64_t key; unsigned char r, c, ply; } recs[2];

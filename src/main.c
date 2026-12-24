@@ -1,11 +1,13 @@
+/* 程序入口与模块组装：负责解析命令行选项、装配规则/时钟/搜索参数并启动对应适配器。 */
 #include "gomoku/adapters.h"
 #include "gomoku/line_rules.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "gomoku/platform_clock.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* 打印命令行用法与可配置选项说明 */
 static void usage(FILE *output)
 {
     fprintf(output,
@@ -13,11 +15,11 @@ static void usage(FILE *output)
         "  --mode human|selfplay|protocol|course|pvp|bench (default: human)\n"
         "  --human black|white            (default: black)\n"
         "  --size 5..19                   (default: 15)\n"
-        "  --rules freestyle|exact-five|course2025\n"
-        "                                (default: course2025 in course/pvp; else freestyle)\n"
-        "  --center-first 0|1             (course2025 only; default: 1)\n"
-        "  --white-opening any|upper|lower (course2025 only; default: any)\n"
-        "  --draw-rule white|draw         (course2025 only; default: white, a full board counts for white)\n"
+        "  --rules freestyle|exact-five|renju\n"
+        "                                (default: renju in course/pvp; else freestyle)\n"
+        "  --center-first 0|1             (renju only; default: 1)\n"
+        "  --white-opening any|upper|lower (renju only; default: any)\n"
+        "  --draw-rule white|draw         (renju only; default: white, a full board counts for white)\n"
         "  --depth 1..32                  (default: 6; course default: 32, so the time budget decides)\n"
         "  --time-ms N                    (default: 1000; course default: 2500; 0 disables)\n"
         "  --nodes N                      (default: 0, unlimited)\n"
@@ -32,7 +34,7 @@ static void usage(FILE *output)
         "  --modern-search 0|1            (default: 0; course default: 1 = PVS/LMR/aspiration/persistent TT)\n"
         "  --threads 1..16                (default: 1; course default: 4 = Lazy SMP + parallel deep DF-PN)\n"
         "  --eval classic|nn              (default: classic; course default: nn = embedded line-pattern network)\n"
-        "  --vcf-depth 0..12              (default: 8; course2025: 0; 0 disables VCF)\n"
+        "  --vcf-depth 0..12              (default: 8; renju: 0; 0 disables VCF)\n"
         "  --vcf-nodes N                  (default: 1000; 0 disables VCF)\n"
         "  --stats 0|1                    (default: 1; course default: 0 = no per-move search statistics on stderr)\n"
         "  --vct-depth 0..12              (default: 0; forcing search with fours and open threes at the root)\n"
@@ -41,11 +43,12 @@ static void usage(FILE *output)
         "  --version\n"
         "  --help\n"
         "course/pvp: 15x15, A1..O15; other adapters: row column, starting at 1.\n"
-        "bench: fixed positions at --depth (default 8), course2025 unless --rules is given; budgets ignored.\n"
+        "bench: fixed positions at --depth (default 8), renju unless --rules is given; budgets ignored.\n"
         "course time budget: 1..2800 ms, below the 3000 ms forfeit limit per move.\n"
         "exact-five does not implement Renju forbidden moves.\n");
 }
 
+/* 解析无符号十进制整数参数，并校验是否超出允许上限 */
 static int number(const char *text, uint64_t maximum, uint64_t *value)
 {
     char *end;
@@ -60,6 +63,7 @@ static int number(const char *text, uint64_t maximum, uint64_t *value)
     return 1;
 }
 
+/* 主函数：解析全部命令行参数，按所选运行模式应用默认配置并调度适配器执行 */
 int main(int argc, char **argv)
 {
     int i, size = 15, explicit_rules = 0, opening_option = 0, explicit_vcf = 0, explicit_time = 0, explicit_depth = 0;
@@ -68,8 +72,8 @@ int main(int argc, char **argv)
     const char *mode = "human";
     Stone human_side = STONE_BLACK;
     const RuleSet *rules = rules_freestyle();
-    CourseRuleConfig course_config = {1, WHITE_OPEN_ANY, 0};
-    RuleSet course_rules = rules_course2025(&course_config);
+    RenjuRuleConfig renju_config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet renju_rules = rules_renju(&renju_config);
     SearchLimits limits = ai_default_limits();
     Game game;
     limits.time_limit_ms = 1000;
@@ -93,21 +97,21 @@ int main(int argc, char **argv)
             explicit_rules = 1;
             if (strcmp(value, "freestyle") == 0) rules = rules_freestyle();
             else if (strcmp(value, "exact-five") == 0) rules = rules_exact_five();
-            else if (strcmp(value, "course2025") == 0) rules = &course_rules;
+            else if (strcmp(value, "renju") == 0) rules = &renju_rules;
             else goto bad;
         } else if (strcmp(option, "--center-first") == 0) {
             if (!number(value, 1, &parsed)) goto bad;
-            course_config.center_first = (int)parsed;
+            renju_config.center_first = (int)parsed;
             opening_option = 1;
         } else if (strcmp(option, "--white-opening") == 0) {
-            if (strcmp(value, "any") == 0) course_config.white_opening = WHITE_OPEN_ANY;
-            else if (strcmp(value, "upper") == 0) course_config.white_opening = WHITE_OPEN_UPPER;
-            else if (strcmp(value, "lower") == 0) course_config.white_opening = WHITE_OPEN_LOWER;
+            if (strcmp(value, "any") == 0) renju_config.white_opening = WHITE_OPEN_ANY;
+            else if (strcmp(value, "upper") == 0) renju_config.white_opening = WHITE_OPEN_UPPER;
+            else if (strcmp(value, "lower") == 0) renju_config.white_opening = WHITE_OPEN_LOWER;
             else goto bad;
             opening_option = 1;
         } else if (strcmp(option, "--draw-rule") == 0) {
-            if (strcmp(value, "white") == 0) course_config.plain_draw = 0;
-            else if (strcmp(value, "draw") == 0) course_config.plain_draw = 1;
+            if (strcmp(value, "white") == 0) renju_config.plain_draw = 0;
+            else if (strcmp(value, "draw") == 0) renju_config.plain_draw = 1;
             else goto bad;
             opening_option = 1;
         } else if (strcmp(option, "--size") == 0) {
@@ -174,27 +178,26 @@ bad:
         usage(stderr);
         return 2;
     }
-    if (!explicit_rules && (!strcmp(mode, "course") || !strcmp(mode, "pvp") || !strcmp(mode, "bench"))) rules = &course_rules;
-    /* Course VCF is available, but the short-budget development comparison
-     * has not established a strength gain. Keep it opt-in for this ruleset. */
-    if (rules == &course_rules && !explicit_vcf) limits.vcf_depth = 0;
-    if ((rules == &course_rules || !strcmp(mode, "course") || !strcmp(mode, "pvp")) && size != 15) {
-        fputs("The historical course profile requires --size 15.\n", stderr);
+    if (!explicit_rules && (!strcmp(mode, "course") || !strcmp(mode, "pvp") || !strcmp(mode, "bench"))) rules = &renju_rules;
+    /* 连珠禁手规则下默认关闭独立根节点 VCF，需显式通过 --vcf-depth 启用 */
+    if (rules == &renju_rules && !explicit_vcf) limits.vcf_depth = 0;
+    if ((rules == &renju_rules || !strcmp(mode, "course") || !strcmp(mode, "pvp")) && size != 15) {
+        fputs("Renju and course modes require --size 15.\n", stderr);
         return 2;
     }
-    if (opening_option && rules != &course_rules) {
-        fputs("Opening options require --rules course2025.\n", stderr);
+    if (opening_option && rules != &renju_rules) {
+        fputs("Opening options require --rules renju.\n", stderr);
         return 2;
     }
     if (!strcmp(mode, "course") && !explicit_time) limits.time_limit_ms = 2500;
-    /* Course play is always timed: let the clock, not a shallow depth cap, end the search. */
+    /* 课程模式采用限时赛制，默认放开深度上限，由单步时间预算控制搜索停止 */
     if (!strcmp(mode, "course") && !explicit_depth) limits.max_depth = AI_MAX_DEPTH;
     if (!strcmp(mode, "course") && !explicit_tt) limits.tt_mb = 64;
     if (!strcmp(mode, "course") && !explicit_modern) limits.use_modern_search = 1;
     if (!strcmp(mode, "course") && !explicit_threads) limits.threads = 4;
-    /* The network passed the final gate against the classic evaluation (docs/VALIDATION_V07.md). */
+    /* 课程模式默认启用内置量化神经网络评估 */
     if (!strcmp(mode, "course") && !explicit_eval) limits.use_nn = 1;
-    /* At the board the operator reads the move off the screen; search statistics only get in the way. */
+    /* 课程模式默认关闭 stderr 搜索统计输出，减少赛场屏幕干扰 */
     if (!strcmp(mode, "course") && !explicit_stats) show_stats = 0;
     if (!strcmp(mode, "course") && (!limits.time_limit_ms || limits.time_limit_ms > 2800)) {
         fputs("Course mode requires --time-ms 1..2800 (margin below the 3000 ms forfeit limit).\n", stderr);
@@ -209,9 +212,9 @@ bad:
     }
     if (!game_init(&game, size, rules)) return 2;
     if (!strcmp(mode, "course") || !strcmp(mode, "pvp")) {
-        if (rules == &course_rules) fprintf(stdout, "Opening: center-first=%d, white-first=%s.\n",
-            course_config.center_first, course_config.white_opening == WHITE_OPEN_UPPER ? "rows 9..15" :
-            course_config.white_opening == WHITE_OPEN_LOWER ? "rows 1..7" : "unrestricted (configurable)");
+        if (rules == &renju_rules) fprintf(stdout, "Opening: center-first=%d, white-first=%s.\n",
+            renju_config.center_first, renju_config.white_opening == WHITE_OPEN_UPPER ? "rows 9..15" :
+            renju_config.white_opening == WHITE_OPEN_LOWER ? "rows 1..7" : "unrestricted (configurable)");
         return course_terminal_run(&game, &limits, human_side, !strcmp(mode, "pvp"), stdin, stdout,
                                    show_stats ? stderr : NULL);
     }

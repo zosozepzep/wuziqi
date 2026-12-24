@@ -1,9 +1,11 @@
+/* 交互适配层公共输入解析与棋盘/统计输出工具实现。 */
 #include "common.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* 从输入流安全读取一行命令；若超长则清空本行余下字符并返回 -1 */
 int read_command(FILE *input, char *buffer)
 {
     int ch;
@@ -15,6 +17,7 @@ int read_command(FILE *input, char *buffer)
     return -1;
 }
 
+/* 原地按空格、制表符和换行符分割命令字符串 */
 int split_command(char *buffer, char **tokens, int capacity)
 {
     int count = 0;
@@ -27,6 +30,7 @@ int split_command(char *buffer, char **tokens, int capacity)
     return count;
 }
 
+/* 严格解析指定范围内的整数，拒绝非法尾缀字符 */
 int parse_integer(const char *text, int minimum, int maximum, int *value)
 {
     char *end;
@@ -38,6 +42,7 @@ int parse_integer(const char *text, int minimum, int maximum, int *value)
     return 1;
 }
 
+/* 以 1-based 数字坐标输出当前棋盘 */
 void print_board(const Board *board, FILE *output)
 {
     int row, col;
@@ -54,14 +59,16 @@ void print_board(const Board *board, FILE *output)
     }
 }
 
+/* 输出默认前缀的搜索统计行 */
 void print_search_stats(const SearchResult *result, FILE *output)
 {
     print_stats_line(result, output, "search");
 }
 
+/* 格式化输出完整搜索统计信息；output 为 NULL 时跳过输出 */
 void print_stats_line(const SearchResult *result, FILE *output, const char *prefix)
 {
-    if (!output) return; /* statistics switched off */
+    if (!output) return; /* 已关闭统计输出 */
     fprintf(output, "%s depth=%d nodes=%" PRIu64 " elapsed_ms=%" PRIu64
                     " score=%d stop=%s tt_probes=%" PRIu64 " tt_hits=%" PRIu64
                     " tt_cutoffs=%" PRIu64 " cutoffs=%" PRIu64 " threat_checks=%" PRIu64

@@ -1,3 +1,6 @@
+/* AI 核心搜索引擎实现：
+ * 包含迭代加深 Alpha-Beta/PVS、期望窗口、威胁分级 LMR、ProbCut、奇异延伸、
+ * 持久化共享置换表、Lazy SMP 多核并行、根节点对手 VCF/VCT 安全性复核及外挂开局库调用。 */
 #include "search_internal.h"
 #include "transposition.h"
 #include "external_book.h"
@@ -34,18 +37,18 @@ typedef struct {
     Move killers[AI_MAX_PLY][2];
     int eval_stack[AI_MAX_PLY];
     Move countermove[2][GOMOKU_MAX_SIZE][GOMOKU_MAX_SIZE];
-    /* Root moves whose claimed win was refuted by an opponent VCF or VCT. */
+    /* 已通过对手 VCF 或 VCT 检验否决的根节点着法及其对应被杀步数 */
     Move excluded[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS];
     int refutation_length[AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS], excluded_count, root_exhausted;
-    /* Shared pointer so SMP workers immediately skip root moves rejected by main thread's VCT guard. */
+    /* 线程间共享排除表指针，便于辅助线程及时跳过主线程已否决的根节点着法 */
     SmpSharedExcluded *shared_excluded;
-    /* Opponent VCT attack hotspots fed back to prioritize root counter-defense moves. */
+    /* 记录对手 VCT 进攻关键点，供重搜时提升根节点反制防点的排序优先级 */
     int root_defense_bonus[GOMOKU_MAX_SIZE][GOMOKU_MAX_SIZE];
-    /* Last root move cleared by defensive VCT check. */
+    /* 最近通过防守 VCT 检验的根节点候选着法及其检验状态 */
     Move safe_move;
-    int safe_move_proven;        /* 1 = VCF_NOT_FOUND (fully proved safe); 0 = VCF_UNKNOWN (eligible for 1 deeper recheck). */
-    int safe_move_checked_depth; /* Depth at which safe_move was last checked. */
-    int safe_move_rechecked;     /* Limit to at most 1 deeper recheck per distinct move. */
+    int safe_move_proven;        /* 1 表示已证否（VCF_NOT_FOUND）；0 表示未决（VCF_UNKNOWN，后续允许加深复检一次） */
+    int safe_move_checked_depth; /* 最近一次检验 safe_move 时对应的迭代深度 */
+    int safe_move_rechecked;     /* 每个独立着法最多执行一次加深复检 */
 } Search;
 
 typedef struct {
@@ -477,9 +480,9 @@ static void generate_and_select_moves(Search *search, Stone side, MoveList *list
         try_generate_open_four_defense_moves(search, side, list, ply, is_pv)) {
         return;
     }
-    /* Collect nearby empty cells first; defer expensive legality checks until after static ordering. */
+    /* 先收集邻域内的空位并按静态分排序，将开销较高的规则合法性校验延后执行 */
     {
-        /* 仅在根节点 (ply == 0) 启用 4 格 square3_line4 视野，兼顾远距好手与深层满血吞吐。 */
+        /* 仅在根节点 (ply == 0) 启用 4 格扩展邻域视野，兼顾远距好手与深层搜索速度 */
         int use_wide = (limits->use_modern_search && ply == 0);
         for (row = 0; row < size; ++row) {
             if (budget_check(&search->budget)) return;
@@ -640,7 +643,7 @@ static void score_dynamic_ordering(Search *search, Stone side, MoveList *list, i
         Move move = list->candidates[i].move;
         int priority = list->candidates[i].priority + search->history[side - 1][move.row][move.col];
         if (modern && search->position.use_nn && !list->own_wins && !list->enemy_wins) {
-            /* 仅对己方合法活四/双冲四加分（不盲目防敌方可能的黑棋四四禁手点）。 */
+            /* 仅对己方合法的活四或双冲四加分，避免对黑棋可能构成四四禁手的空位盲目提权 */
             if (nn_cell_has_two_four_points(&search->position.nn, move, side)) priority += 2500000;
         }
         if (cm_move.row >= 0 && move_equal(move, cm_move)) priority += 1500000;
@@ -674,7 +677,7 @@ static int terminal_score(GameResult result, Stone side, int ply)
     return winner == STONE_EMPTY ? 0 : winner == side ? AI_MATE_SCORE - ply : -AI_MATE_SCORE + ply;
 }
 
-/* Fixed-point log2(x) * 16 for x = 0..63, avoiding <math.h> / -lm dependency. */
+/* 定点数 log2(x) * 16 查找表（x = 0..63），避免依赖 <math.h> 与链接 -lm */
 static const unsigned char ilog2_x16[64] = {
      0,  0, 16, 25, 32, 37, 41, 45, 48, 51, 53, 55, 57, 59, 61, 63,
     64, 65, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 79,
@@ -686,10 +689,11 @@ static int lmr_base(int depth, int move_index)
 {
     int d = depth > 63 ? 63 : depth < 1 ? 1 : depth;
     int m = move_index > 63 ? 63 : move_index < 1 ? 1 : move_index;
-    /* Approximates floor(0.9 + ln(d)*ln(m)/1.95) for lower EBF at deep plies. */
+    /* 近似计算 floor(0.9 + ln(d)*ln(m)/1.95)，用于在深层降低有效分支因子 */
     return (220 + (int)ilog2_x16[d] * (int)ilog2_x16[m] * 38 / 100) >> 8;
 }
 
+/* 核心 Negamax / PVS 递归搜索实现 */
 static int negamax_impl(Search *search, Stone side, int depth, int alpha, int beta,
                         int ply, int extensions, int allow_null, int cut_node,
                         Move prev_move, Move skip_move, Move *best_move)
@@ -729,7 +733,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
             int cutoff_ok = !modern || !is_pv || (ply > 0 && entry.bound == TT_EXACT);
             if (depth_ok && cutoff_ok && (hash_move.row >= 0 || depth <= 0)) {
                 score = tt_val;
-                /* PV 节点禁止直接信任 TT 中的 Mate 分数截断，杜绝持久化 TT 假杀毒化。 */
+                /* PV 节点禁止直接复用置换表中的必胜/必败分值截断，防止选择性搜索误判扩散到主变 */
                 if (!(modern && is_pv && (score > AI_MATE_SCORE / 2 || score < -AI_MATE_SCORE / 2)) &&
                     (entry.bound == TT_EXACT || (entry.bound == TT_LOWER && score >= beta) ||
                      (entry.bound == TT_UPPER && score <= alpha))) {
@@ -740,8 +744,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
             }
         }
     }
-    /* Fast leaf path: avoid full-board move generation and legality checks when
-     * depth <= 0 and no forced defence extension is triggered. */
+    /* 叶节点快速路径：深度耗尽且未触发强制防守延伸时，跳过全盘候选生成与合法性遍历 */
     if (depth <= 0) {
         Move wins[GOMOKU_MAX_CELLS], blocks[GOMOKU_MAX_CELLS];
         int own_wins = position_wins(position, side, wins);
@@ -873,12 +876,11 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
             }
         }
     }
-    /* Internal Iterative Reductions (IIR): reduce depth by 1 on deep nodes without a hash move. */
+    /* 内部迭代减深（IIR）：较深节点未命中置换表着法时，减深 1 层以加速获取参考主变 */
     if (modern && !has_skip && depth >= 5 && hash_move.row < 0 && ply > 0) --depth;
 
-    /* Staged Move Generation + Singular Extension / Multi-Cut:
-     * 当存在合法 hash_move 且无立即胜负点时，优先试搜 hash_move（并在深节点检测其奇异性）；
-     * 若直接触发 Beta 截断（约 70-85% Cut-Node），则完全跳过昂贵的 45 次 nn_policy 与排序！ */
+    /* 分阶段着法生成与奇异延伸（Singular Extension）/ Multi-Cut：
+     * 存在合法置换表着法且无一步胜负点时优先试搜；若直接发生 Beta 截断，可跳过全部候选排序开销。 */
     {
         int tried_hash = 0;
         if (modern && limits->use_ordering && !has_skip && ply > 0 && depth >= 1 && hash_move.row >= 0 &&
@@ -887,8 +889,7 @@ static int negamax_impl(Search *search, Stone side, int depth, int alpha, int be
             Move h_child_best = move_none();
             GameResult h_res;
             int hash_ext = 0;
-            /* Singular Extension & Multi-Cut (depth >= 8): margin calibrated to eval std ~3100
-             * so only genuinely unique moves (by >= 120*depth) extend, while redundant cut moves multi-cut. */
+            /* 奇异延伸与 Multi-Cut（depth >= 8）：显著优于其余着法的唯一好手延伸 1 层，冗余截断着直接剪枝 */
             if (depth >= 8 && extensions > 4 && tt_hit && entry.depth >= depth - 3 &&
                 (entry.bound == TT_LOWER || entry.bound == TT_EXACT) &&
                 tt_val < 11000 && tt_val > -11000) {
@@ -977,8 +978,8 @@ search_moves:
 search_moves_with_hash:
         score_dynamic_ordering(search, side, &list, ply, hash_move, prev_move);
         {
-            /* 节制深层非 PV 节点的单防延伸配额，防止中后盘大量闲冲四零深度消耗排列爆炸；
-             * PV 节点与近根 (ply <= 6) 保持满额 15 层延伸。 */
+            /* 限制深层非 PV 节点的单一防守延伸配额，防止连续无关冲四造成搜索树膨胀；
+             * PV 节点与近根节点 (ply <= 6) 保留完整的 15 层延伸上限。 */
             int single_reply_ext = (modern && depth > 0 && list.enemy_wins == 1 && list.count == 1 &&
                                     extensions > 0 && (is_pv || ply <= 6 || extensions > 7)) ? 1 : 0;
             int child_depth = depth > 0 ? (depth - 1 + single_reply_ext) : (depth - 1);
@@ -1036,14 +1037,14 @@ search_moves_with_hash:
                         int move_child_depth = child_depth;
                         int move_child_ext = child_ext;
                         int reduction = 0;
-                        /* 冲四进攻延伸：仅对 PV 或首着冲四启用，防非 PV 组合爆炸同时保住连冲深度。 */
+                        /* 冲四进攻延伸：仅对 PV 节点或首位冲四启用，控制非 PV 分支规模并保证连冲计算深度 */
                         if (is_four && depth > 0 && !single_reply_ext && child_ext > 0 && ply < 28 &&
                             (is_pv || searched == 0)) {
                             move_ext = 1;
                             move_child_depth = child_depth + 1;
                             move_child_ext = child_ext - 1;
                         }
-                        /* 校准后的 LMP (depth 1..4) & Futility Pruning (depth 1..3)。 */
+                        /* 后期着法剪枝（LMP，depth 1..4）与无效性剪枝（Futility Pruning，depth 1..3） */
                         if (pass_allow_prune && !is_pv && !is_threat && depth >= 1 && depth <= 4 && best > -AI_MATE_SCORE / 2) {
                             if (searched >= lmp_limit) { pruned_this_pass = 1; continue; }
                             if (depth <= 3 && has_static_eval && alpha < AI_MATE_SCORE / 2 && alpha > -AI_MATE_SCORE / 2 &&
@@ -1059,13 +1060,13 @@ search_moves_with_hash:
                                 if (hist > 2500 && reduction > 0) --reduction;
                                 else if (hist < -2500) ++reduction;
                             } else if (!is_pv && is_open_three && searched >= 3) {
-                                /* 中后盘靠后序位纯活三允许温和 LMR（高优活三前 3 着全深），遏制密集盘面 EBF 爆炸。 */
+                                /* 对非 PV 靠后排序的普通活三施加温和减深（前 3 着活三全深），控制复杂局面的分支因子 */
                                 reduction = lmr_base(depth, searched + 1) - 1;
                                 if (cut_node && searched >= 6) ++reduction;
                                 if (reduction < 1) reduction = 1;
                                 if (reduction > 3) reduction = 3;
                             } else if (!is_pv && is_four && searched >= 4) {
-                                /* 非 PV 靠后闲冲四施加 1~2 层轻度 LMR，若能打穿 alpha 自动全深重搜不漏杀。 */
+                                /* 对非 PV 靠后排序的普通冲四施加 1~2 层轻度减深；若突破 alpha 则全深重搜 */
                                 reduction = (searched >= 8 && depth >= 5) ? 2 : 1;
                             }
                             if (move_child_depth - reduction < 1) reduction = move_child_depth - 1;
@@ -1123,7 +1124,7 @@ search_moves_with_hash:
                     }
                     if (modern && tried_count < GOMOKU_MAX_CELLS) tried[tried_count++] = move;
                 }
-                /* 若因 LMP/Futility 跳过了候选而误判必败，立即关闭前向剪枝重搜一遍。 */
+                /* 若因 LMP/Futility 跳过了候选而误判必败，关闭前向剪枝重搜一遍以确认真实防点 */
                 if (modern && pass_allow_prune && pruned_this_pass && best < -AI_MATE_SCORE / 2 && alpha < beta) {
                     pass_allow_prune = 0;
                     best = initial_best;
@@ -1136,8 +1137,8 @@ search_moves_with_hash:
                     if (tried_hash) already_searched[hash_move.row * GOMOKU_MAX_SIZE + hash_move.col] = 1;
                     continue;
                 }
-                /* PV 线 (ply <= 28) 或近根 (ply <= 4 && depth <= 4) 因 cap 截断算出必败时按需补搜剩余合法防点，
-                 * 彻底杜绝 3s 深层截断负杀倒灌为 +2398x 幻觉分误导 PV，同时保持非 PV 零补搜开销！ */
+                /* PV 路径 (ply <= 28) 或近根节点因候选数量上限截断而算出必败时，按需展开剩余全部合法防点重搜，
+                 * 防止因截断漏防向上传递虚假必胜估值 */
                 if (modern && !has_skip && !full_expanded && list.truncated && best < -AI_MATE_SCORE / 2 && alpha < beta &&
                     !list.own_wins && !list.enemy_wins && depth > 0 &&
                     ((is_pv && ply <= 28) || (depth <= 4 && ply <= 4))) {
@@ -1151,8 +1152,8 @@ search_moves_with_hash:
                 break;
             }
             if (modern && !full_expanded && list.truncated && best < -AI_MATE_SCORE / 2) {
-                /* 深层被 cap 截断的疑似负杀：钳位为带 ply 梯度的重度劣势分并仅存 TT_UPPER，
-                 * 避免高于正常估值范围过多的 +2397x 假优诱饵，同时保留抵抗距离区分度与零补搜开销。 */
+                /* 深层被候选上限截断的疑似必败节点：收敛为带层数梯度的重度劣势分并仅记为上界（TT_UPPER），
+                 * 避免产生高于常规评估区间的虚假高分，同时保留抵抗深度区分度 */
                 best = -12000 + ply;
                 if (search->table && use_tt)
                     tt_store(search->table, key, depth, extensions, ply, best, TT_UPPER, *best_move);
@@ -1195,7 +1196,7 @@ static int valid_limits(const SearchLimits *limits)
         limits->threads >= 0 && limits->threads <= AI_MAX_THREADS;
 }
 
-/* Node and time allowance of one forcing search; 0 when nothing is left. */
+/* 计算单次强制算杀可用的节点与时间预算配额，无剩余预算时返回 0 */
 static uint64_t vct_allowance(const Search *search, uint64_t *time_cap)
 {
     const SearchLimits *limits = search->budget.limits;
@@ -1211,7 +1212,7 @@ static uint64_t vct_allowance(const Search *search, uint64_t *time_cap)
     return cap;
 }
 
-/* Run a budgeted DF-PN defence check after `move`; returns VCF_WIN/VCF_NOT_FOUND/VCF_UNKNOWN. */
+/* 在试走 move 后运行指定预算的对手 DF-PN 算杀检查，返回 VCF_WIN / VCF_NOT_FOUND / VCF_UNKNOWN */
 static VcfStatus loses_to_vct_budgeted(Search *search, Stone side, Move move,
                                        int vct_depth, uint64_t node_cap, uint64_t time_cap,
                                        int *length, VcfResult *out_proof)
@@ -1238,8 +1239,7 @@ static VcfStatus loses_to_vct_budgeted(Search *search, Stone side, Move move,
     return status;
 }
 
-/* Feed opponent's winning VCT attacker hotspots back into root ordering so the
- * next re-search prioritizes counter-occupying the threat nexus. */
+/* 将对手 VCT 胜线中的前几个关键进攻点记入根节点防守加分表，指导重搜优先抢占反制防点 */
 static void record_vct_defense_hotspots(Search *search, const VcfResult *proof)
 {
     static const int bonuses[4] = {3000000, 1800000, 1000000, 600000};
@@ -1258,17 +1258,14 @@ static void record_vct_defense_hotspots(Search *search, const VcfResult *proof)
     }
 }
 
-/* Does the opponent have a forcing win (fours and open threes) after side
- * plays move? Anything short of a found win accepts the move. */
+/* 检验走完 move 后对手是否存在连续冲四/活三必胜路线；未找到明确胜线则接受该着法 */
 static int loses_to_vct(Search *search, Stone side, Move move, int *length)
 {
     uint64_t time_cap, cap = vct_allowance(search, &time_cap);
     return loses_to_vct_budgeted(search, side, move, search->budget.limits->vct_depth, cap, time_cap, length, NULL) == VCF_WIN;
 }
 
-/* Does the opponent have a proven VCF after side plays move? Leaves the
- * position unchanged. Anything short of a proof (not found, budget, rules
- * without VCF support) accepts the move. */
+/* 检验走完 move 后对手是否存在确切的连续冲四（VCF）反杀，调用前后保持局面不变 */
 static int refuted_by_vcf(Search *search, Stone side, Move move, int *length)
 {
     const SearchLimits *limits = search->budget.limits;
@@ -1297,7 +1294,7 @@ static int refuted_by_vcf(Search *search, Stone side, Move move, int *length)
     return refuted;
 }
 
-/* Best statically ordered legal move that has not been refuted. */
+/* 返回静态排序分最高且未被否决的合法备选着法 */
 static Move unrefuted_fallback(Search *search, Stone side)
 {
     SearchPosition *position = &search->position;
@@ -1317,8 +1314,7 @@ static Move unrefuted_fallback(Search *search, Stone side)
     return best;
 }
 
-/* Every acceptable root move is refuted (or the cap is reached): play the
- * refuted move that holds out longest and report it as the loss it is. */
+/* 当全部候选均被反驳或达到排除上限时，选择抵抗步数最长的一着并报告败局分值 */
 static void resign_to_longest(const Search *search, SearchResult *result)
 {
     int i, longest = 0;
@@ -1329,8 +1325,7 @@ static void resign_to_longest(const Search *search, SearchResult *result)
     result->pv_length = 0;
 }
 
-/* Root moves are exhausted or a rejection cap is reached. A forcing-search
- * rejection is evidence, not a proof, so then the score stays an estimate. */
+/* 根节点合法着法耗尽或达到排除上限时的收尾处理 */
 static void give_up(Search *search, Stone side, SearchResult *result)
 {
     resign_to_longest(search, result);
@@ -1370,10 +1365,8 @@ static void smp_worker_run(SmpWorker *w)
         int vct_d = 18;
         uint64_t vct_n = 1500000u;
         uint64_t vct_t = 280u;
-        /* 自适应算杀预算：1s 快棋保持 18层/1.5M/<=280ms；
-         * 3s+ 实战避免无效进攻长耗饿死主搜索：优势局 20层/2.2M/<=600ms，
-         * 均势/劣势局 18层/1.0M/<=250ms，中后期守势 16层/300k/<=80ms，
-         * 尽快汇入多核主搜索释放全部 4 核深度。 */
+        /* 自适应并行算杀预算：按总步时与当前局面优劣动态调整 3 号线程 DF-PN 配额，
+         * 优势局适当加深进攻算杀，均势或守势局缩短算杀时间以尽早汇入多线程主搜索 */
         if (tlim >= 2500u) {
             if (sp->position.board.move_count >= 24 && w->root_eval < -300) {
                 vct_d = 16;
@@ -1418,7 +1411,7 @@ static void smp_worker_run(SmpWorker *w)
         }
         if (*w->shared_stop || sp->budget.aborted) return;
     }
-    /* B3: 多核 Lazy SMP 起始深度与 Aspiration 宽度差异化错峰（覆盖 4~8 核）。 */
+    /* 多核 Lazy SMP 错峰配置：为各辅助线程设置不同的起始深度与期望窗口宽度，提升分支覆盖 */
     depth = 1 + (sp->worker_id % 3);
     {
         int prev_score = 0;
@@ -1464,7 +1457,7 @@ static void smp_worker_run(SmpWorker *w)
                 w->best_depth = depth;
             }
             prev_score = score;
-            /* Worker 仅对 1~2 步铁杀立即拉闸停搜，远距选择性 Mate 交由主线程继续验证。 */
+            /* 辅助线程仅在确认 1~2 步直接必胜时通知停搜，较远的选择性必胜分交由主线程继续验证 */
             if (score >= AI_MATE_SCORE - 3 && best.row >= 0) {
                 int ref_len = 0;
                 if (!sp->budget.limits->verify_wins || !refuted_by_vcf(sp, w->side, best, &ref_len)) {
@@ -1546,7 +1539,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     sp->safe_move = move_none();
     init_search_heuristics(sp);
     if (limits->now_ms) sp->budget.started = limits->now_ms(limits->clock_context);
-    /* Optional external D4-symmetric Renju opening book (.gbook) for timed modern course play (<0.1ms). */
+    /* 若已加载外挂 D4 对称开局库（.gbook），限时现代课程模式下优先查表（耗时低于 0.1 ms） */
     if (limits->use_modern_search && limits->time_limit_ms > 0) {
         Move book_move;
         if (external_book_lookup(board, side, rules, &book_move)) {
@@ -1557,7 +1550,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
             goto done;
         }
     }
-    /* Establish a legal answer before interruptible work. */
+    /* 进入可中断搜索前先选定一手合法的静态备选着法，确保任何情况下均能返回合法坐标 */
     for (row = 0; row < board->size; ++row)
         for (col = 0; col < board->size; ++col) {
             Move move = {row, col};
@@ -1590,7 +1583,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
     root_ext = limits->use_modern_search ? 15 : 2;
     modern_vct = (limits->use_modern_search && limits->time_limit_ms >= 100 && !limits->vct_depth &&
                   (rules->capabilities & (RULES_LOCAL_LINES | RULES_STABLE_WIN_POINTS)));
-    /* Instant move on an immediate own win or a single forced legal block under timed play. */
+    /* 限时模式下若己方有一步胜点或仅有一个合法必防点，直接落子以节省时间 */
     if (limits->use_modern_search && limits->time_limit_ms > 0) {
         Move wins[GOMOKU_MAX_CELLS], blocks[GOMOKU_MAX_CELLS];
         int own_w = position_wins(&sp->position, side, wins);
@@ -1657,8 +1650,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                 goto done;
             }
         }
-        /* When >= 3 SMP threads are active, offload long DF-PN to a dedicated worker
-         * so the main thread starts Alpha-Beta immediately. */
+        /* 启用不少于 3 线程时，将较深 DF-PN 进攻算杀交给专用辅助线程，主线程立即开始主搜索 */
         if (limits->threads < 3) {
             if (vct_tcap > 100) vct_tcap = 100;
             if (vct_tcap >= 5 && !budget_check(&sp->budget)) {
@@ -1683,7 +1675,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
         if (cap) {
             vct_search(&sp->position, side, &sp->budget, limits->vct_depth, cap, time_cap, &proof);
             result->vct_nodes += proof.nodes;
-            /* The forcing search is not a proof: at least rule out a four sequence in reply. */
+            /* 连续威胁算杀结果在采纳前仍须排除对手的直接连续冲四反击 */
             if (proof.status == VCF_WIN && !refuted_by_vcf(sp, side, proof.line[0], &length) &&
                 !sp->budget.aborted) {
                 result->move = proof.line[0];
@@ -1695,7 +1687,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
             }
         }
     }
-    /* Launch Lazy SMP worker threads sharing the lockless TT. */
+    /* 启动共享无锁置换表的 Lazy SMP 辅助工作线程 */
     num_threads = limits->threads > 1 ? limits->threads : 1;
     if (limits->use_modern_search && num_threads > 1 && !limits->node_limit &&
         sp->table && sp->table->count && (!limits->time_limit_ms || limits->time_limit_ms >= 30)) {
@@ -1775,8 +1767,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
         result->completed_depth = depth;
         sp->principal_move = best;
         if (score > AI_MATE_SCORE / 2) {
-            /* A selective search is not a proof: before trusting the win,
-             * make sure the opponent has no forced four sequence in reply. */
+            /* 选择性搜索得到的必胜级分值未必完备，先用对手 VCF 复核是否存在直接反杀 */
             if (limits->verify_wins && refuted_by_vcf(sp, side, best, &length)) {
                 Move fallback;
                 int has_verified_safe = (limits->use_modern_search && sp->safe_move.row >= 0 &&
@@ -1801,7 +1792,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                 sp->budget.stop = AI_STOP_TACTIC;
                 break;
             }
-            /* 现代模式下对远距选择性 Mate 先用快速 VCT 实证；未实证时不盲目早停，继续迭代加深！ */
+            /* 现代模式下对远距选择性必胜分先用快速 VCT 验证；未验证通过时继续迭代加深 */
             if (modern_vct && depth >= 4) {
                 uint64_t elapsed = limits->now_ms(limits->clock_context) - sp->budget.started;
                 uint64_t rem = elapsed < limits->time_limit_ms ? (limits->time_limit_ms - elapsed) : 0;
@@ -1823,15 +1814,12 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                 }
             }
         }
-        /* A losing score is no reason to stop: deeper iterations look for
-         * the longest resistance. Without verification keep v0.5.2 behavior. */
+        /* 出现劣势必败分时不提前终止迭代，继续向深层寻找抵抗更久的防守着法 */
         if (score < -AI_MATE_SCORE / 2 && !limits->verify_wins) {
             sp->budget.stop = AI_STOP_TACTIC;
             break;
         }
-        /* Before settling on a move, make sure it does not hand the opponent
-         * a forcing win the fixed-depth search cannot see. Each distinct
-         * best move is checked once. */
+        /* 每当主搜索得出新的候选最佳着法时，检验对手是否存在常规搜索未看到的强制取胜路线 */
         if (limits->vct_depth && score >= -AI_MATE_SCORE / 2 && !move_equal(best, sp->safe_move)) {
             if (loses_to_vct(sp, side, best, &length)) {
                 Move fallback;
@@ -1857,8 +1845,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                    score >= -AI_MATE_SCORE / 2 && score <= AI_MATE_SCORE / 2 &&
                    sp->excluded_count < (AI_MAX_REJECTIONS + AI_MAX_VCT_REJECTIONS)) {
             int same_as_safe = move_equal(best, sp->safe_move);
-            /* Unproved (VCF_UNKNOWN) safe_move gets 1 deeper recheck after +3 plies so 40k-capped
-             * shallow misses (e.g. 60k-node opponent kills) cannot hide behind a false safe stamp. */
+            /* 若先前检验返回未决（VCF_UNKNOWN），在搜索推进 3 层后允许以更高预算复检一次，防止漏检深层杀棋 */
             int need_recheck = (same_as_safe && !sp->safe_move_proven && !sp->safe_move_rechecked &&
                                 depth >= sp->safe_move_checked_depth + 3);
             if (!same_as_safe || need_recheck) {
@@ -1900,7 +1887,7 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                         ++result->vct_rejections;
                         fallback = has_verified_safe ? sp->safe_move : unrefuted_fallback(sp, side);
                         if (result->vct_rejections == AI_MAX_VCT_REJECTIONS || fallback.row < 0) {
-                            /* 绝不 30ms 早退摆烂：保留最长抵抗着法，清空排除并用剩余时间继续满血深搜！ */
+                            /* 达到单步排除上限时不提前放弃：保留抵抗最久的着法，清空排除列表并利用剩余时间继续深搜 */
                             int best_i = 0, k;
                             for (k = 1; k < sp->excluded_count; ++k)
                                 if (sp->refutation_length[k] > sp->refutation_length[best_i]) best_i = k;
@@ -1917,12 +1904,12 @@ AIStatus ai_choose_move(const Board *board, Stone side, const RuleSet *rules,
                             result->score = prev_score;
                             continue;
                         }
-                        /* 保留此前已通过防守 VCT 验毒的 safe_move 兜底，杜绝残余时间超时落出 0 层静默盲着！ */
+                        /* 若此前已有经防守 VCT 检验通过的安全着法 safe_move，优先将其保留为备选，防止超时退回浅层着法 */
                         sp->principal_move = has_verified_safe ? sp->safe_move : move_none();
                         result->move = fallback;
                         result->score = position_evaluate(&sp->position, side);
                         prev_score = result->score;
-                        /* 保留预热好的共享 TT，从第 5 层快速爬升，确保短残余时间内必产深搜替代着。 */
+                        /* 保留已填充的共享置换表，从第 5 层重新加深，以便在剩余时间内快速给出可靠替代着法 */
                         depth = depth > 6 ? 5 : 0;
                         continue;
                     }

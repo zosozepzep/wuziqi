@@ -1,7 +1,7 @@
 /* Small analysis/benchmark executable. Position format: size side rules, then N rows. */
 #include "gomoku/ai.h"
 #include "gomoku/line_rules.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "gomoku/platform_clock.h"
 #include "search_internal.h"
 #include <errno.h>
@@ -16,8 +16,8 @@ int main(int argc, char **argv)
     SearchLimits limits = ai_default_limits();
     SearchResult result;
     const RuleSet *rules;
-    CourseRuleConfig course_config = {1, WHITE_OPEN_ANY, 0};
-    RuleSet course_rules = rules_course2025(&course_config);
+    RenjuRuleConfig course_config = {1, WHITE_OPEN_ANY, 0};
+    RuleSet course_rules = rules_renju(&course_config);
     Stone side;
     FILE *file;
     char color[16], rule[32], cells[32];

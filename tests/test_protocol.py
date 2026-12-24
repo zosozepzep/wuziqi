@@ -44,7 +44,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
         small = run_game("", "--mode", "selfplay", "--size", "9", "--eval", "nn")
         self.assertEqual(small.returncode, 0, small.stderr)
-        played = run_game("play 8 8\ngenmove\nquit\n", "--eval", "nn", "--rules", "course2025")
+        played = run_game("play 8 8\ngenmove\nquit\n", "--eval", "nn", "--rules", "renju")
         self.assertEqual(played.returncode, 0, played.stderr)
         self.assertRegex(played.stdout, r"MOVE white \d+ \d+ ongoing")
     def test_analysis_stats_and_feature_switches(self):
@@ -140,7 +140,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_reject_invalid_options(self):
         for options in [("--size", "20"), ("--depth", "0"), ("--nodes", "-1"),
-                        ("--time-ms", "18446744073709551616"), ("--rules", "renju"),
+                        ("--time-ms", "18446744073709551616"), ("--rules", "bogus-rule"),
                         ("--mode", "bad"), ("--size",), ("--tt-mb", "1025"),
                         ("--ordering", "2"), ("--vcf-depth", "13"), ("--vcf-nodes", "-1"), ("--vct-depth", "13"), ("--vct-nodes", "0"), ("--fast-threats", "2")]:
             result = run_game("", *options)

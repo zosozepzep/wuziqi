@@ -1,6 +1,6 @@
 /* Inspect the fixed candidate pool before TT/history ordering. No search. */
 #include "gomoku/ai.h"
-#include "gomoku/course_rules.h"
+#include "gomoku/renju_rules.h"
 #include "gomoku/line_rules.h"
 #include "position.h"
 #include <stdio.h>
@@ -22,7 +22,7 @@ int main(int argc, char **argv)
     SearchPosition position;
     SearchResult stats = {0};
     EvaluationWeights weights = evaluation_default_weights();
-    RuleSet course = rules_course2025(NULL);
+    RuleSet course = rules_renju(NULL);
     const RuleSet *rules;
     Stone side;
     Candidate candidates[GOMOKU_MAX_CELLS];

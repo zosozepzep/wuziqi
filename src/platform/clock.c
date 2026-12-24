@@ -1,3 +1,4 @@
+/* 跨平台单调毫秒时钟实现，供搜索时间预算与对局计时使用。 */
 #if defined(_WIN32)
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
@@ -11,6 +12,7 @@
 #endif
 #include "gomoku/platform_clock.h"
 
+/* 返回当前单调时间戳（毫秒）；Windows 端静态缓存计数器频率以避免重复系统查询 */
 uint64_t platform_now_ms(void *context)
 {
     (void)context;

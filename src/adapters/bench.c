@@ -1,8 +1,8 @@
+/* 固定局面性能基准测试模块：在相同搜索深度下统计节点数与每秒节点吞吐（NPS）。 */
 #include "gomoku/adapters.h"
 #include <inttypes.h>
 
-/* Fixed positions searched to a fixed depth: the node counts are the same on
- * every machine, so the ratio of nodes per second is a speed ratio. */
+/* 预设的 15x15 测试局面定义（包含着法手数与坐标序列） */
 typedef struct { int count; Move moves[24]; } BenchPosition;
 
 static const BenchPosition positions[] = {
@@ -12,6 +12,7 @@ static const BenchPosition positions[] = {
           {7,8},{9,6},{7,9},{7,10},{8,9},{9,9},{9,7},{4,9},{6,10},{11,7},{5,11},{8,8}}}
 };
 
+/* 依次在三个固定局面上执行搜索并汇总节点数、耗时与平均每秒节点数 */
 int bench_run(const RuleSet *rules, const SearchLimits *limits, FILE *output)
 {
     uint64_t total_nodes = 0, total_ms = 0;

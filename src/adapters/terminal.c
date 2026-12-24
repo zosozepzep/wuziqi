@@ -1,6 +1,8 @@
+/* 通用调试终端适配器：支持 1-based 数字行列输入，用于人机调试与 AI 自我对弈。 */
 #include "common.h"
 #include <string.h>
 
+/* 主交互循环：human_side 为 STONE_EMPTY 时双方均由 AI 轮流执棋 */
 int terminal_run(Game *game, const SearchLimits *limits, Stone human_side,
                  FILE *input, FILE *output, FILE *diagnostics)
 {
@@ -25,7 +27,7 @@ int terminal_run(Game *game, const SearchLimits *limits, Stone human_side,
                 continue;
             }
             if (status != AI_OK || game_play(game, result.move) != PLAY_OK) {
-                /* An error, not a statistic: it is shown even when statistics are off. */
+                /* 异常错误始终输出，不受统计开关隐藏 */
                 fprintf(diagnostics ? diagnostics : stderr, "Engine could not provide a legal move (status=%d).\n", status);
                 return 1;
             }

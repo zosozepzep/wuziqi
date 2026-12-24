@@ -3,7 +3,9 @@
 
 #include "gomoku/rules.h"
 
-const RuleSet *rules_freestyle(void); /* Five or more, both sides unrestricted. */
-const RuleSet *rules_exact_five(void); /* Exactly five; NOT Renju forbidden rules. */
+/* 返回无禁手规则（黑白双方五子或长连均获胜） */
+const RuleSet *rules_freestyle(void);
+/* 返回恰好五子规则（黑白均无禁手，仅恰好连续五子获胜，不含连珠禁手） */
+const RuleSet *rules_exact_five(void);
 
 #endif

@@ -52,7 +52,7 @@ endif()
 add_library(gomoku_core src/core/board.c src/core/rules.c src/core/game.c)
 target_include_directories(gomoku_core PUBLIC include)
 
-add_library(gomoku_rules src/rules/line_rules.c src/rules/course_rules.c)
+add_library(gomoku_rules src/rules/line_rules.c src/rules/renju_rules.c)
 target_link_libraries(gomoku_rules PUBLIC gomoku_core)
 
 # The AI depends only on the board and abstract rules, never a concrete ruleset
@@ -75,7 +75,7 @@ add_executable(gomoku src/main.c src/platform/clock.c)
 target_link_libraries(gomoku PRIVATE gomoku_adapters gomoku_rules)
 
 include(CTest)
-if(BUILD_TESTING)
+if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core.c")
     add_executable(gomoku_threat_tests tests/test_threat_optimizations.c)
     target_include_directories(gomoku_threat_tests PRIVATE src/ai)
     target_link_libraries(gomoku_threat_tests PRIVATE gomoku_ai gomoku_rules)

@@ -1,3 +1,6 @@
+/* 外挂二进制开局库（GBK1 格式）实现：
+ * 支持最高 2,000 万条定长 16 字节有序局面记录，结合 D4 八对称规范化与 16 位前缀桶索引
+ * 实现微秒级查表。 */
 #include "external_book.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +10,7 @@
 #define EXT_BUCKET_COUNT (1u << EXT_BUCKET_BITS)
 #define EXT_LOAD_CHUNK 1024u
 
+/* 单条外挂开局库记录：规范化 64 位局面键、推荐着法坐标、标志位、手数与评估分 */
 typedef struct {
     uint64_t key;
     unsigned char row;
@@ -22,12 +26,13 @@ static int ext_max_ply = 0;
 static uint32_t ext_buckets[EXT_BUCKET_COUNT + 1u];
 static int ext_cleanup_registered = 0;
 
-/* Precomputed D4 symmetry coordinate & SplitMix64 tables for sub-microsecond lookup. */
+/* 预计算的 D4 对称坐标映射表与 SplitMix64 哈希表，降低运行时查表开销 */
 static int ext_tables_ready = 0;
 static unsigned char ext_d4_cell[8][225];
 static uint64_t ext_cell_mix[225][2];
 static uint64_t ext_base_hash[2];
 
+/* 进程退出或重新加载前释放外挂开局库内存 */
 static void external_book_cleanup(void)
 {
     free(ext_entries);
@@ -36,6 +41,7 @@ static void external_book_cleanup(void)
     ext_max_ply = 0;
 }
 
+/* 小端序解码 32 位与 64 位无符号整数，保证跨平台读取二进制文件一致 */
 static uint32_t read_le32(const unsigned char *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -46,6 +52,7 @@ static uint64_t read_le64(const unsigned char *p)
     return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4) << 32);
 }
 
+/* SplitMix64 混合函数，用于生成与离线建库工具完全一致的 64 位局面键值 */
 static uint64_t ext_book_mix(uint64_t value)
 {
     value += UINT64_C(0x9e3779b97f4a7c15);
@@ -54,6 +61,7 @@ static uint64_t ext_book_mix(uint64_t value)
     return value ^ (value >> 31);
 }
 
+/* 正向应用第 t 种（0..7）D4 正方形对称变换（旋转与水平镜像） */
 static void ext_d4_apply(int t, int row, int col, int *out_r, int *out_c)
 {
     int r = row, c = (t >= 4) ? (14 - col) : col;
@@ -63,6 +71,7 @@ static void ext_d4_apply(int t, int row, int col, int *out_r, int *out_c)
     *out_c = c;
 }
 
+/* 逆向还原第 t 种 D4 变换，将规范着法坐标映射回当前棋盘坐标系 */
 static void ext_d4_inv(int t, int row, int col, int *out_r, int *out_c)
 {
     int r = row, c = col;
@@ -73,6 +82,7 @@ static void ext_d4_inv(int t, int row, int col, int *out_r, int *out_c)
     *out_c = c;
 }
 
+/* 初始化静态 D4 坐标映射表与格点哈希表（仅首次加载时执行） */
 static void ext_init_tables(void)
 {
     int t, r, c, sq;
@@ -95,6 +105,7 @@ static void ext_init_tables(void)
     ext_tables_ready = 1;
 }
 
+/* 流式分块加载并校验 GBK1 开局库文件，同步构建 16 位前缀桶索引 */
 int external_book_load(const char *path)
 {
     FILE *fp;
@@ -165,7 +176,7 @@ int external_book_load(const char *path)
     }
     fclose(fp);
 
-    /* Prefix-sum bucket boundaries for O(1) range narrowing before local binary search. */
+    /* 计算前缀和得到各 16 位前缀桶的起止边界，使二分查找区间大幅缩小 */
     for (b = 1u; b <= EXT_BUCKET_COUNT; ++b) {
         ext_buckets[b] += ext_buckets[b - 1u];
     }
@@ -186,6 +197,7 @@ int external_book_max_ply(void)
     return ext_max_ply;
 }
 
+/* 查询当前局面在外挂库中的推荐着法：先稀疏收集已有棋子，再取 8 对称最小哈希查表 */
 int external_book_lookup(const Board *board, Stone side, const RuleSet *rules, Move *out_move)
 {
     int stones_sq[225];
@@ -198,9 +210,9 @@ int external_book_lookup(const Board *board, Stone side, const RuleSet *rules, M
 
     if (!ext_entries || !ext_count || !board || !rules || !out_move) return 0;
     if (board->size != 15 || board->move_count > ext_max_ply) return 0;
-    if (!rules->name || strcmp(rules->name, "course2025") != 0) return 0;
+    if (!rules->name || strcmp(rules->name, "renju") != 0) return 0;
 
-    /* Single sparse scan collects only occupied intersections (<= 24 in opening). */
+    /* 单遍稀疏扫描仅收集非空棋子（开局阶段通常不超过 24 枚） */
     for (r = 0; r < 15; ++r) {
         for (c = 0; c < 15; ++c) {
             Stone st = board->cells[r][c];

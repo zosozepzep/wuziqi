@@ -1,23 +1,27 @@
+/* 经典手工启发式棋型评分与候选排序模块（支持连子计数与五格窗口识别两种模式）。 */
 #include "gomoku/evaluate.h"
 #include <stdlib.h>
 
 static const int directions[4][2] = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
 
+/* 返回默认经典棋型权重：活四、冲四、活三、眠三、活二、眠二、跳四、跳三及中心权 */
 EvaluationWeights evaluation_default_weights(void)
 {
     EvaluationWeights weights = {50000, 8000, 2000, 250, 100, 15, 7000, 700, 2};
     return weights;
 }
 
+/* 根据同色连子长度与两端空位数返回对应基础棋型分；连五与长连交由规则层处理 */
 static int run_score(int length, int open, const EvaluationWeights *weights)
 {
     if (open == 0) return 0;
     if (length == 4) return open == 2 ? weights->open_four : weights->closed_four;
     if (length == 3) return open == 2 ? weights->open_three : weights->closed_three;
     if (length == 2) return open == 2 ? weights->open_two : weights->closed_two;
-    return 0; /* Five/overline is handled by rules, not heuristic scoring. */
+    return 0;
 }
 
+/* 统计单条直线中指定棋色的连子棋型分与带空隔的跳四、跳三棋型分 */
 static int score_line(const Stone *line, int length, Stone side,
                       const EvaluationWeights *weights)
 {
@@ -31,7 +35,7 @@ static int score_line(const Stone *line, int length, Stone side,
                (i < length && line[i] == STONE_EMPTY);
         score += run_score(i - start, open, weights);
     }
-    /* Internal gaps: XX.XX / X.XXX, and open X.XX / XX.X. */
+    /* 识别含单个内部空位的跳四（如 XX.XX、X.XXX）与两端空的跳活三（如 .X.XX.） */
     for (i = 0; i + 4 < length; ++i) {
         int j, stones = 0, empty = 0;
         if (line[i] != side || line[i + 4] != side) continue;
@@ -52,6 +56,7 @@ static int score_line(const Stone *line, int length, Stone side,
     return score;
 }
 
+/* 评估单条完整棋盘直线的黑减白分值，供增量局面更新复用 */
 int evaluate_line(const Board *board, int direction, int index,
                   const EvaluationWeights *weights)
 {
@@ -71,12 +76,14 @@ int evaluate_line(const Board *board, int direction, int index,
            score_line(line, length, STONE_WHITE, weights);
 }
 
+/* 计算指定格点靠近棋盘中心的加权分值 */
 int evaluate_center(const Board *board, Move move, const EvaluationWeights *weights)
 {
     return (2 * (board->size - 1) - abs(2 * move.row - board->size + 1) -
             abs(2 * move.col - board->size + 1)) * weights->center;
 }
 
+/* 全盘经典启发式估值：汇总全部直线的攻防棋型差与中心位置分 */
 int evaluate_position(const Board *board, Stone side, const EvaluationWeights *weights)
 {
     int row, col, direction, score = 0;
@@ -109,12 +116,13 @@ int evaluate_position(const Board *board, Stone side, const EvaluationWeights *w
             else if (board->cells[row][col] == other) score -= centrality * weights->center;
         }
     }
-    /* Leave a wide gap between heuristics and proven tactical results. */
+    /* 限制启发式估值幅度，与绝对必胜/必败战术分值保持安全间隔 */
     if (score > 1000000) return 1000000;
     if (score < -1000000) return -1000000;
     return score;
 }
 
+/* 计算某空位落子后在四方向上形成的连续子潜力分 */
 static int local_potential(const Board *board, Move move, Stone side,
                            const EvaluationWeights *weights)
 {
@@ -136,6 +144,7 @@ static int local_potential(const Board *board, Move move, Stone side,
     return score;
 }
 
+/* 基于连续子长度计算空位的静态排序分（同时计入己方进攻与防守对方价值） */
 int evaluate_move_order(const Board *board, Move move, Stone side,
                         const EvaluationWeights *weights)
 {
@@ -147,7 +156,7 @@ int evaluate_move_order(const Board *board, Move move, Stone side,
 
 #define LINE_OUTSIDE 3
 
-/* Nine points centred on the move along one direction; index 4 is the move. */
+/* 抽取沿指定方向以 move 为中心（下标 4）的 9 格局部窗口，越界格记为 LINE_OUTSIDE */
 static void read_span(const Board *board, Move move, int direction, unsigned char *cells)
 {
     int size = board->size;
@@ -162,6 +171,7 @@ static void read_span(const Board *board, Move move, int direction, unsigned cha
     }
 }
 
+/* 抽取 9 格窗口并同步统计除中心外己方已有棋子数，便于快速跳过无潜力方向 */
 static int read_span_count(const Board *board, Move move, int direction, Stone side, unsigned char *cells)
 {
     int size = board->size;
@@ -180,8 +190,10 @@ static int read_span_count(const Board *board, Move move, int direction, Stone s
     return count;
 }
 
+/* 9 格窗口内包含中心点的五格滑窗棋型汇总 */
 typedef struct { int five, four_points, threes, twos; } SpanShape;
 
+/* 扫描 9 格窗口内的 5 个五格滑窗，统计成五、不同成五点（单冲四/活四）、三与二 */
 static SpanShape span_shape(const unsigned char *cells, Stone side)
 {
     SpanShape shape = {0, 0, 0, 0};
@@ -214,6 +226,7 @@ static int span_score(const SpanShape *shape, const EvaluationWeights *weights)
     return 0;
 }
 
+/* 基于五格窗口的候选静态排序分（可准确识别跳四与跳三） */
 int evaluate_move_order_windows(const Board *board, Move move, Stone side,
                                 const EvaluationWeights *weights)
 {
@@ -230,7 +243,7 @@ int evaluate_move_order_windows(const Board *board, Move move, Stone side,
     return score;
 }
 
-/* Number of distinct empty cells of a nine-cell line that complete a five of side. */
+/* 统计 9 格直线内能令指定方立即成五的不同空位数量 */
 static int completion_points(const unsigned char *cells, Stone side)
 {
     unsigned char completes[9] = {0};
@@ -248,6 +261,7 @@ static int completion_points(const unsigned char *cells, Stone side)
     return count;
 }
 
+/* 棋型判定：落子后是否能在某个方向形成活三（再补一子即可出现两个不同成五点） */
 int evaluate_creates_open_three(const Board *board, Move move, Stone side)
 {
     int direction, i;
@@ -268,6 +282,7 @@ int evaluate_creates_open_three(const Board *board, Move move, Stone side)
     return 0;
 }
 
+/* 棋型判定：汇总四个方向新制造的成五点总数（>=2 表示活四或双四形态） */
 int evaluate_four_points(const Board *board, Move move, Stone side)
 {
     int direction, total = 0;
@@ -280,6 +295,7 @@ int evaluate_four_points(const Board *board, Move move, Stone side)
     return total;
 }
 
+/* 棋型判定：落子后是否至少在一个方向制造冲四或活四 */
 int evaluate_creates_four(const Board *board, Move move, Stone side)
 {
     int direction;
